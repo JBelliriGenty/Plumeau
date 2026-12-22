@@ -47,7 +47,7 @@ public struct DiskMap: Sendable {
             let hidden = volumes.data - counted
             if hidden > 0 {
                 map.add(MapRow(path: nil, name: "Non attribué", size: hidden, kind: .other,
-                               note: "Dossiers illisibles, autres comptes, instantanés"))
+                               note: UnreadableHint.note(for: map.unreadable)))
             }
         }
         return map

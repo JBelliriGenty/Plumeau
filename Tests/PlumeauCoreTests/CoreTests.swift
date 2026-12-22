@@ -473,4 +473,10 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(VolumeUsage.parse(data, device: "disk9s9"))
         XCTAssertNil(VolumeUsage.parse(Data("x".utf8), device: "disk3s5"))
     }
+
+    func testUnreadableHintNamesOnlyKnownFolders() {
+        XCTAssertTrue(UnreadableHint.note(for: ["/private/x", "/Library/Caches/com.sophos.cg"]).contains("Sophos"))
+        XCTAssertFalse(UnreadableHint.note(for: ["/Library/Caches/com.sophos.cgx"]).contains("Sophos"))
+        XCTAssertFalse(UnreadableHint.note(for: []).contains("Sophos"))
+    }
 }
