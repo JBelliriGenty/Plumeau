@@ -46,8 +46,8 @@ public struct DiskMap: Sendable {
             for volume in volumes.others { map.add(MapRow(path: nil, name: volume.name, size: volume.size, kind: .other)) }
             let hidden = volumes.data - counted
             if hidden > 0 {
-                map.add(MapRow(path: nil, name: "Non lisible par Plumeau", size: hidden, kind: .other,
-                               note: "Instantanés Time Machine, autres comptes et dossiers protégés par macOS"))
+                map.add(MapRow(path: nil, name: "Non attribué", size: hidden, kind: .other,
+                               note: "Dossiers illisibles, autres comptes, instantanés"))
             }
         }
         return map

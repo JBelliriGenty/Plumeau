@@ -194,9 +194,10 @@ func run(_ options: CommandOptions) async throws -> Int32 {
             for row in map.rows {
                 print("\(column(format(row.size)))  \(safe(row.path ?? row.name))\(row.note.map { "  (\($0))" } ?? "")")
             }
-            if !map.unreadable.isEmpty {
-                print("\(counted(map.unreadable.count, "dossier illisible non compté", "dossiers illisibles non comptés")).")
-            }
+        }
+        if !map.unreadable.isEmpty {
+            let text = counted(map.unreadable.count, "dossier illisible non compté", "dossiers illisibles non comptés")
+            FileHandle.standardError.write(Data("\(text).\n".utf8))
         }
 
     case .demarrage:
