@@ -19,7 +19,7 @@ public struct CommandOptions: Equatable, Sendable {
         var arguments: ClosedRange<Int> {
             switch self {
             case .desinstaller, .restaurer: return 1...1
-            case .carte, .entretien, .processus, .aide: return 0...1
+            case .carte, .entretien, .processus, .version, .aide: return 0...1
             case .demarrage: return 0...2
             default: return 0...0
             }
