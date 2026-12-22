@@ -272,8 +272,12 @@ final class AppModel: ObservableObject {
         guard !chosen.isEmpty else { return }
         busy.insert(section)
         let groups = duplicates, selected = selection
-        let report = await Task.detached {
-            section == .duplicates ? cleaner.cleanDuplicates(groups, selected: selected) : cleaner.clean(chosen)
+        let report = await Task.detached { () -> CleanReport in
+            switch section {
+            case .duplicates: return cleaner.cleanDuplicates(groups, selected: selected)
+            case .apps: return cleaner.uninstall(chosen)
+            default: return cleaner.clean(chosen)
+            }
         }.value
         busy.remove(section)
 
@@ -282,6 +286,9 @@ final class AppModel: ObservableObject {
         if !report.failures.isEmpty {
             lines.append("\(counted(report.failures.count, "élément laissé", "éléments laissés")) en place :")
             lines += report.failures.prefix(5).map { "• \(($0.path as NSString).lastPathComponent) : \($0.reason)" }
+        }
+        if report.permissionDenied {
+            lines.append("macOS a bloqué Plumeau. Autorisez-le dans Réglages Système, Confidentialité et sécurité, sous « Gestion des apps » et « Accès complet au disque », puis rouvrez-le. Si une appli reste bloquée, mettez-la à la corbeille depuis le Finder, avec votre mot de passe.")
         }
         message = lines.joined(separator: "\n")
 

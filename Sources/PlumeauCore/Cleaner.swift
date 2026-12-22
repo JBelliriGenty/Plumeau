@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 /// Met un élément à la corbeille et renvoie son nouvel emplacement.
 public protocol Trashing: Sendable {
@@ -22,6 +27,8 @@ public enum RestoreError: Error, Equatable, LocalizedError {
 public struct CleanReport: Sendable {
     public var trashed: [JournalEntry] = []
     public var failures: [(path: String, reason: String)] = []
+    /// macOS a refusé un déplacement : réglages de confidentialité ou droits administrateur.
+    public var permissionDenied = false
     public var bytes: Int64 { trashed.reduce(0) { $0 + $1.size } }
 }
 
@@ -80,6 +87,7 @@ public struct Cleaner: Sendable {
                 for file in moved.reversed() { try? FileManager.default.moveItem(atPath: file.trashPath, toPath: file.originalPath) }
                 entry.state = .failed
                 entry.message = error.localizedDescription
+                if Self.isPermissionError(error) { report.permissionDenied = true }
                 report.failures.append((item.path, error.localizedDescription))
             }
             do { try journal.append(entry) } catch {
@@ -88,6 +96,31 @@ public struct Cleaner: Sendable {
             }
         }
         return report
+    }
+
+    /// L'appli d'abord. Si elle ne peut pas partir, ses données restent : une appli sans ses réglages serait cassée.
+    public func uninstall(_ items: [CleanItem]) -> CleanReport {
+        let bundles = items.filter { $0.purpose == .appBundle }, others = items.filter { $0.purpose != .appBundle }
+        var report = clean(bundles)
+        guard report.failures.isEmpty else {
+            report.failures += others.map { ($0.path, "Gardé, car l'appli n'a pas pu être retirée.") }
+            return report
+        }
+        let rest = clean(others)
+        report.trashed += rest.trashed
+        report.failures += rest.failures
+        report.permissionDenied = rest.permissionDenied
+        return report
+    }
+
+    static func isPermissionError(_ error: Error) -> Bool {
+        var current: NSError? = error as NSError
+        while let next = current {
+            if next.domain == NSCocoaErrorDomain, [CocoaError.fileWriteNoPermission.rawValue, CocoaError.fileReadNoPermission.rawValue].contains(next.code) { return true }
+            if next.domain == NSPOSIXErrorDomain, [Int(EPERM), Int(EACCES)].contains(next.code) { return true }
+            current = next.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
     }
 
     /// Retire des copies en relisant, octet par octet, un exemplaire conservé juste avant chaque déplacement.

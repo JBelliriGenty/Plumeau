@@ -72,7 +72,8 @@ func remove(_ items: [CleanItem], _ options: CommandOptions, _ engine: Engine, g
     }
     var report: CleanReport?
     if options.apply {
-        report = groups.map { engine.cleaner.cleanDuplicates($0, selected: paths) } ?? engine.cleaner.clean(chosen)
+        report = groups.map { engine.cleaner.cleanDuplicates($0, selected: paths) } 
+            ?? (options.command == .desinstaller ? engine.cleaner.uninstall(chosen) : engine.cleaner.clean(chosen))
     }
     if options.json {
         try printJSON(RemovalOutput(
@@ -83,6 +84,9 @@ func remove(_ items: [CleanItem], _ options: CommandOptions, _ engine: Engine, g
     } else if let report {
         print("\(counted(report.trashed.count, "élément mis", "éléments mis")) à la corbeille, \(format(report.bytes)).")
         for failure in report.failures { print("Laissé en place : \(safe(failure.path)) : \(failure.reason)") }
+        if report.permissionDenied {
+            print("macOS a refusé l'accès : autorisez votre terminal sous « Gestion des apps » et « Accès complet au disque », ou passez par le Finder.")
+        }
     } else if !chosen.isEmpty {
         print("Rien n'a été déplacé. Ajoutez --appliquer pour mettre à la corbeille.")
     }

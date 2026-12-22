@@ -397,4 +397,23 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(cleaner.clean(PrivacyScanner(pathGuard: pathGuard, running: RunningApps()).scan()).trashed.count, 0)
         XCTAssertTrue(FileManager.default.fileExists(atPath: safari + "/History.db"))
     }
+
+    func testUninstallKeepsDataWhenAppIsRefused() throws {
+        struct RefusesApps: Trashing {
+            let inner: FolderTrash
+            func trash(_ path: String) throws -> String {
+                if path.hasSuffix(".app") { throw CocoaError(.fileWriteNoPermission) }
+                return try inner.trash(path)
+            }
+        }
+        try app("Foo", "com.acme.foo"); try folder(home + "/Library/Application Support/com.acme.foo")
+        let scanner = AppScanner(pathGuard: pathGuard, systemLibrary: system)
+        let installed = scanner.installedApps(), plan = scanner.plan(for: installed[0], installed: installed)
+        let journal = Journal(url: URL(fileURLWithPath: base + "/journal.jsonl")), trash = FolderTrash(folder: home + "/.Trash")
+        let refused = Cleaner(pathGuard: pathGuard, journal: journal, trasher: RefusesApps(inner: trash), running: { RunningApps() })
+            .uninstall([plan.bundle] + plan.leftovers)
+        XCTAssertTrue(refused.permissionDenied); XCTAssertTrue(refused.trashed.isEmpty); XCTAssertEqual(refused.failures.count, 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: home + "/Library/Application Support/com.acme.foo/data"))
+        XCTAssertEqual(try cleaner().0.uninstall([plan.bundle] + plan.leftovers).trashed.count, 2)
+    }
 }
