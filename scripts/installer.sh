@@ -1,6 +1,7 @@
 #!/bin/bash
 # Installe ou met à jour Plumeau : la dernière version publiée ou, s'il n'y en a pas encore, une compilation du code.
 # L'ancienne version va à la corbeille, ou reste dans Téléchargements si macOS n'a pas la commande trash. PLUMEAU_DOSSIER change le dossier d'installation.
+# PLUMEAU_COMPILER=1 compile le code le plus récent sans attendre sa publication.
 set -euo pipefail
 
 arreter() { echo "$1" >&2; exit 1; }
@@ -19,7 +20,7 @@ installer() {
   fi
 
   page="$(curl -fsSL -o /dev/null -w '%{url_effective}' "$depot/releases/latest")" || arreter "GitHub ne répond pas."
-  if [[ "$page" =~ /releases/tag/v([0-9]+(\.[0-9]+)+)$ ]]; then
+  if [ -z "${PLUMEAU_COMPILER:-}" ] && [[ "$page" =~ /releases/tag/v([0-9]+(\.[0-9]+)+)$ ]]; then
     version="${BASH_REMATCH[1]}"
     echo "Téléchargement de Plumeau $version…"
     archive="$travail/Plumeau-$version.zip"
@@ -34,7 +35,7 @@ installer() {
       xcode-select --install || true
       arreter "Acceptez l'installation des outils d'Apple, attendez la fin, puis relancez cette commande."
     fi
-    echo "Aucune version publiée : compilation du code, quelques minutes…"
+    echo "Compilation du code, environ deux minutes…"
     git clone -q --depth 1 "$depot" "$travail/code"
     (cd "$travail/code" && bash scripts/build-app.sh) >"$travail/compilation.log" 2>&1 </dev/null \
       || { tail -20 "$travail/compilation.log" >&2; arreter "La compilation a échoué. Rien n'a été installé."; }
