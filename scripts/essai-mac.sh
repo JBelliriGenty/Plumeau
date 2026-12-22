@@ -28,6 +28,7 @@ swift build --product Plumeau
 swift build --product PlumeauCLI
 ( cd "$H" && find . -not -path './.Trash*' -not -path './Library/Application Support/Plumeau*' | sort ) > "$OUT/avant.txt"
 PLUMEAU_HOME="$H" PLUMEAU_SNAPSHOTS="$OUT/images" "$(swift build --show-bin-path)/Plumeau" | tee "$OUT/sortie.txt"
+if grep -q "ERREUR AFFICHAGE" "$OUT/sortie.txt"; then echo "Un écran déborde de la fenêtre."; exit 1; fi
 ( cd "$H" && find . -not -path './.Trash*' -not -path './Library/Application Support/Plumeau*' | sort ) > "$OUT/apres.txt"
 diff "$OUT/avant.txt" "$OUT/apres.txt" && echo "IDENTIQUE après restauration"
 
