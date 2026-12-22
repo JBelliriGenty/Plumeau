@@ -70,6 +70,15 @@ enum Snapshots {
             }
             try? await Task.sleep(for: .seconds(2.5))
             save(section.rawValue, folder)
+            // Les encadrés dépendent du Mac : les afficher de force pour voir s'ils cassent l'écran.
+            if section == .junk || section == .privacy {
+                model.sophosPresent = true
+                model.sophosSize = 606_000_000_000
+                model.safariHidden = true
+                try? await Task.sleep(for: .seconds(2))
+                save(section.rawValue + "-encadre", folder)
+                model.safariHidden = false
+            }
         }
         // Un cycle complet sur le faux dossier personnel : nettoyer, puis tout remettre en place.
         await model.clean(model.junk, in: .junk)
@@ -110,10 +119,20 @@ enum Snapshots {
         return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
     }
 
+    /// Le contenu d'une liste peut dépasser, pas les vues qui la portent.
+    private static func tallestSubview(_ view: NSView) -> CGFloat {
+        if view is NSClipView { return view.frame.height }
+        return max(view.frame.height, view.subviews.map(tallestSubview).max() ?? 0)
+    }
+
     private static func save(_ name: String, _ folder: String) {
         guard let view = NSApp.windows.first(where: { $0.title.isEmpty == false && $0.contentView != nil && $0.isVisible })?.contentView,
               let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { print("CAPTURE ABSENTE", name); return }
         view.cacheDisplay(in: view.bounds, to: bitmap)
+        let screen = view.window?.screen?.visibleFrame.height ?? 0
+        let tallest = tallestSubview(view)
+        print("FENÊTRE", name, Int(view.bounds.width), Int(view.bounds.height), "vue la plus haute", Int(tallest), "écran", Int(screen))
+        if tallest > view.bounds.height + 60 { print("ERREUR AFFICHAGE", name) }
         try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(name).png"))
     }
 }
