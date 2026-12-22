@@ -24,7 +24,10 @@ struct RootView: View {
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
         } detail: {
-            detail
+            VStack(spacing: 0) {
+                if let release = model.release { UpdateBanner(release: release) }
+                detail
+            }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .navigationTitle((model.section ?? .overview).title)
                 .task(id: model.section) { await model.open(model.section ?? .overview) }
@@ -65,6 +68,24 @@ struct RootView: View {
         case .security: SecurityView()
         case .history: HistoryView()
         }
+    }
+}
+
+struct UpdateBanner: View {
+    @EnvironmentObject var model: AppModel
+    let release: PlumeauRelease
+
+    var body: some View {
+        HStack {
+            Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.sauge)
+            Text("Plumeau \(release.version) est disponible.")
+            Link("Voir les changements", destination: release.page)
+            Spacer()
+            if model.installing { ProgressView().controlSize(.small) }
+            Button("Installer et relancer") { Task { await model.installUpdate() } }.disabled(model.installing)
+        }
+        .padding(12)
+        .background(Color.sauge.opacity(0.14))
     }
 }
 
@@ -327,11 +348,19 @@ struct UpdatesView: View {
                 Button("Vérifier") { Task { await model.checkUpdates() } }.disabled(model.busy.contains(.updates))
             }
             .padding(16)
+            HStack {
+                Text("Plumeau \(Updater.currentVersion ?? "en développement")").font(.headline)
+                Toggle("Vérifier chaque jour", isOn: $model.checksDaily)
+                Spacer()
+                Button("Vérifier Plumeau") { Task { await model.checkForUpdate(silent: false) } }
+            }
+            .padding(.horizontal, 16).padding(.bottom, 12)
+            Divider()
             if model.busy.contains(.updates) {
                 ProgressView("Vérification…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.updates.isEmpty {
                 ContentUnavailableView(model.updatesChecked ? "Aucune mise à jour trouvée" : "Pas encore vérifié", systemImage: "arrow.down.circle",
-                                       description: Text(model.updatesChecked ? unknown : "Rien n'est envoyé avant votre demande."))
+                                       description: Text(model.updatesChecked ? unknown : "La liste de vos applis n'est envoyée qu'à votre demande."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {

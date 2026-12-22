@@ -19,6 +19,7 @@ plumeau : nettoyage du Mac depuis le terminal
   securite                   Wazuh, FileVault, SIP, Gatekeeper, pare-feu
   historique                 opérations passées
   restaurer NUMERO           remettre un élément en place
+  version                    version de Plumeau et nouvelle version éventuelle
 
 Sans --appliquer, nettoyer, gros, doublons, traces et desinstaller montrent seulement
 ce qui partirait. Avec --appliquer, tout va à la corbeille ; rien n'est effacé.
@@ -99,6 +100,12 @@ func run(_ options: CommandOptions) async throws -> Int32 {
     switch options.command {
     case .aide:
         print(help)
+
+    case .version:
+        print("Plumeau \(Updater.currentVersion ?? "en développement")")
+        if let release = try await Updater.check() {
+            print("Version \(release.version) disponible : ouvrez Plumeau pour l'installer, ou voyez \(release.page.absoluteString)")
+        } else { print("À jour.") }
 
     case .etat:
         let disk = SystemProbe.disk(), memory = SystemProbe.memory(), processes = SystemProbe.processes()

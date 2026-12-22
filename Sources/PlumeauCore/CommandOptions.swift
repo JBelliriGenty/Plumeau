@@ -10,7 +10,7 @@ public struct UsageError: Error, Equatable, LocalizedError {
 public struct CommandOptions: Equatable, Sendable {
     public enum Command: String, CaseIterable, Sendable {
         case etat, nettoyer, gros, doublons, traces, applis, desinstaller, maj, carte
-        case demarrage, entretien, securite, historique, restaurer, aide
+        case demarrage, entretien, securite, historique, restaurer, version, aide
 
         /// Commandes qui peuvent mettre des fichiers à la corbeille.
         public var removes: Bool { [.nettoyer, .gros, .doublons, .traces, .desinstaller].contains(self) }

@@ -11,6 +11,7 @@ struct PlumeauApp: App {
             RootView()
                 .environmentObject(model)
                 .frame(minWidth: 900, minHeight: 580)
+                .task { await model.watchForUpdates() }
                 #if DEBUG
                 .task { await Snapshots.runIfAsked(model) }
                 #endif

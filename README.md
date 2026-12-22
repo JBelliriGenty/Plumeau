@@ -24,8 +24,11 @@ and a [Wazuh](https://wazuh.com) agent are on.
 - Every operation is written to `~/Library/Application Support/Plumeau/journal.jsonl` first. No journal, no removal.
 - Safari's files are visible only once you give Plumeau Full Disk Access. Its bookmarks, reading list and passwords stay out of reach.
 - It never asks for administrator rights.
-- It uses the network only when you look for app updates: Apple's App Store lookup gets the identifiers of your
-  App Store apps, and each other app's own update feed is read.
+- It uses the network for two things. Once a day it asks GitHub whether a newer Plumeau exists, which you can turn
+  off. When you look for app updates, Apple's App Store lookup gets the identifiers of your App Store apps, and
+  each other app's own update feed is read.
+- A Plumeau update is installed only when you click. The archive must come from this repository's releases and
+  match the SHA-256 that GitHub publishes, otherwise nothing changes.
 
 ## Terminal
 
@@ -47,7 +50,10 @@ The Command Line Tools are enough, Xcode is not needed.
     scripts/essai-mac.sh    # full cycle and screenshots on a fake home folder
     swift test              # engine tests; needs Xcode, or the `swift` Docker image on Linux
 
-The app is not notarized by Apple, so build it yourself rather than running someone else's copy.
+The app is not notarized by Apple, so macOS blocks a copy downloaded with a browser. Building it yourself avoids that.
+Its signature is local too, so macOS asks for Full Disk Access again after each update.
+
+To release: change `VERSION`, then push the matching tag, such as `v0.3.0`. GitHub Actions tests, builds and publishes.
 
 ## License
 

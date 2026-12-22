@@ -129,6 +129,12 @@ final class AppModel: ObservableObject {
     @Published var mapRows: [MapRow] = []
     private var mapTask: Task<Void, Never>?
 
+    @Published var release: PlumeauRelease?
+    @Published var installing = false
+    @Published var checksDaily = UserDefaults.standard.object(forKey: "checksDaily") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(checksDaily, forKey: "checksDaily") }
+    }
+
     @Published var agents: [AgentRow] = []
     @Published var checks: [SecurityCheck] = []
     @Published var history: [JournalEntry] = []
@@ -157,6 +163,38 @@ final class AppModel: ObservableObject {
         case .history: history = journal.entries()
         case .junk, .large, .duplicates, .privacy, .updates: break
         }
+    }
+
+    // MARK: Mise à jour de Plumeau
+
+    /// Au lancement puis toutes les heures ; GitHub n'est interrogé qu'une fois par jour.
+    func watchForUpdates() async {
+        while !Task.isCancelled {
+            let last = UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date ?? .distantPast
+            if checksDaily, abs(last.timeIntervalSinceNow) > 86_400 { await checkForUpdate(silent: true) }
+            try? await Task.sleep(for: .seconds(3600))
+        }
+    }
+
+    func checkForUpdate(silent: Bool) async {
+        do {
+            release = try await Updater.check()
+            UserDefaults.standard.set(Date(), forKey: "lastUpdateCheck")
+            if !silent, release == nil { message = "Plumeau est à jour." }
+        } catch {
+            if !silent { message = error.localizedDescription }
+        }
+    }
+
+    func installUpdate() async {
+        guard let release, !installing else { return }
+        guard busy.isEmpty else { message = "Une analyse est en cours. Réessayez quand elle sera finie."; return }
+        installing = true
+        defer { installing = false }
+        do {
+            try await Updater.install(release)
+            Updater.relaunch()
+        } catch { message = error.localizedDescription }
     }
 
     // MARK: Analyses

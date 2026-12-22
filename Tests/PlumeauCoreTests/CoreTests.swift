@@ -426,4 +426,25 @@ final class CoreTests: XCTestCase {
         let report = try cleaner().0.uninstall([plan.bundle] + plan.leftovers)
         XCTAssertEqual(report.trashed.count, 1); XCTAssertTrue(report.failures.isEmpty)
     }
+
+    // MARK: Mise à jour de Plumeau
+
+    func testSelfUpdateAcceptsOnlyVerifiableReleases() throws {
+        let hash = String(repeating: "a", count: 64)
+        func json(tag: String = "v0.4.0", url: String = "https://github.com/JBelliriGenty/Plumeau/releases/download/v0.4.0/Plumeau-0.4.0.zip",
+                  digest: String? = nil, size: Int = 1000, pre: Bool = false) -> Data {
+            let digest = digest.map { "\"\($0)\"" } ?? "\"sha256:\(hash)\""
+            return Data("""
+            {"tag_name":"\(tag)","draft":false,"prerelease":\(pre),"assets":[{"name":"Plumeau-0.4.0.zip","size":\(size),"digest":\(digest),"browser_download_url":"\(url)"}]}
+            """.utf8)
+        }
+        XCTAssertEqual(try SelfUpdate.newer(in: json(), than: "0.3.0")?.sha256, hash)
+        XCTAssertNil(try SelfUpdate.newer(in: json(), than: "0.4.0"))
+        XCTAssertNil(try SelfUpdate.newer(in: json(), than: "0.10.0"))
+        XCTAssertNil(try SelfUpdate.newer(in: json(pre: true), than: "0.3.0"))
+        for bad in [json(url: "https://example.com/Plumeau-0.4.0.zip"), json(digest: "md5:abc"), json(digest: "sha256:zz"),
+                    json(size: 0), json(size: 900_000_000), json(tag: "v0.4.0/../x"), json(tag: "v0.5.0"), Data("{}".utf8)] {
+            XCTAssertThrowsError(try SelfUpdate.newer(in: bad, than: "0.3.0"))
+        }
+    }
 }

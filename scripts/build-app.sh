@@ -2,7 +2,7 @@
 # Compile Plumeau et assemble dist/Plumeau.app (universel : Apple Silicon et Intel).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="${VERSION:-0.3.0}"
+VERSION="$(cat VERSION)"
 APP=dist/Plumeau.app
 folders=()
 for arch in arm64 x86_64; do
