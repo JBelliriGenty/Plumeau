@@ -6,6 +6,7 @@ let help = """
 plumeau : nettoyage du Mac depuis le terminal
 
   etat                       disque, mémoire et processus les plus lourds
+  processus [memoire|processeur]  processus les plus gourmands
   nettoyer                   caches, journaux, fichiers de développement
   gros [--min Mo]            gros fichiers (100 Mo par défaut)
   doublons [--min Mo]        fichiers identiques (1 Mo par défaut)
@@ -117,6 +118,17 @@ func run(_ options: CommandOptions) async throws -> Int32 {
             print("Disque   \(format(disk.available)) libres sur \(format(disk.total))")
             print("Mémoire  \(formatMemory(Int64(memory.used))) sur \(formatMemory(Int64(memory.total)))")
             for row in processes.prefix(10) { print("\(column(formatMemory(row.memory)))  \(safe(row.name))") }
+        }
+
+    case .processus:
+        let name = options.arguments.first ?? ProcessOrder.memory.rawValue
+        guard let order = ProcessOrder(rawValue: name) else { throw UsageError("Tri inconnu : \(name). Choisissez memoire ou processeur.") }
+        let rows = Array(order.sort(SystemProbe.processes()).prefix(25))
+        if options.json { try printJSON(rows) } else {
+            for row in rows {
+                let cpu = String(format: "%.1f", locale: Locale(identifier: "fr_FR"), row.cpu)
+                print("\(column(formatMemory(row.memory)))  \(column(cpu + " %"))  \(safe(row.name)) (\(row.id))")
+            }
         }
 
     case .nettoyer:

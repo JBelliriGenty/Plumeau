@@ -447,4 +447,10 @@ final class CoreTests: XCTestCase {
             XCTAssertThrowsError(try SelfUpdate.newer(in: bad, than: "0.3.0"))
         }
     }
+
+    func testProcessCommandTakesAnOrderAndNeverRemoves() throws {
+        XCTAssertEqual(try CommandOptions.parse(["processus", "processeur"], currentDirectory: "/").arguments, ["processeur"])
+        XCTAssertThrowsError(try CommandOptions.parse(["processus", "memoire", "x"], currentDirectory: "/"))
+        XCTAssertThrowsError(try CommandOptions.parse(["processus", "--appliquer"], currentDirectory: "/"))
+    }
 }

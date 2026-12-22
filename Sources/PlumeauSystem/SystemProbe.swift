@@ -28,6 +28,17 @@ public struct ProcessRow: Identifiable, Sendable, Encodable {
     public let memory: Int64
 }
 
+public enum ProcessOrder: String, CaseIterable, Sendable {
+    case memory = "memoire", cpu = "processeur"
+
+    public func sort(_ rows: [ProcessRow]) -> [ProcessRow] {
+        switch self {
+        case .memory: return rows.sorted { ($0.memory, $0.cpu, $1.id) > ($1.memory, $1.cpu, $0.id) }
+        case .cpu: return rows.sorted { ($0.cpu, $0.memory, $1.id) > ($1.cpu, $1.memory, $0.id) }
+        }
+    }
+}
+
 public struct AgentRow: Identifiable, Sendable, Encodable {
     public var id: String { path }
     public let path: String

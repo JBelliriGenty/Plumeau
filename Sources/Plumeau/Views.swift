@@ -64,6 +64,7 @@ struct RootView: View {
         case .updates: UpdatesView()
         case .apps: AppsView()
         case .map: MapView()
+        case .activity: ActivityView(gauges: model.gauges)
         case .startup: StartupView()
         case .security: SecurityView()
         case .history: HistoryView()
@@ -93,10 +94,20 @@ struct UpdateBanner: View {
 
 struct GaugeCard: View {
     let title: String, value: Double, caption: String, color: Color
+    let hint: String
+    let action: () -> Void
 
     var body: some View {
+        Button(action: action) { card }.buttonStyle(.plain).help(hint).accessibilityHint(hint)
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.headline)
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(true)
+            }
             Text(value.formatted(.percent.precision(.fractionLength(0))))
                 .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
             Bar(fraction: value, color: color).frame(height: 8)
@@ -105,6 +116,7 @@ struct GaugeCard: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
+        .contentShape(RoundedRectangle(cornerRadius: 14))
         .accessibilityElement(children: .combine)
     }
 }
@@ -130,11 +142,14 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 24) {
                 HStack(spacing: 14) {
                     GaugeCard(title: "Disque", value: gauges.disk.fraction,
-                              caption: "\(format(gauges.disk.available)) libres sur \(format(gauges.disk.total))", color: .plume)
+                              caption: "\(format(gauges.disk.available)) libres sur \(format(gauges.disk.total))", color: .plume,
+                              hint: "Ouvrir la carte du disque") { model.section = .map }
                     GaugeCard(title: "Mémoire", value: gauges.memory.fraction,
-                              caption: "\(formatMemory(Int64(gauges.memory.used))) sur \(formatMemory(Int64(gauges.memory.total)))", color: .sauge)
+                              caption: "\(formatMemory(Int64(gauges.memory.used))) sur \(formatMemory(Int64(gauges.memory.total)))", color: .sauge,
+                              hint: "Voir les processus qui prennent le plus de mémoire") { model.showActivity(.memory) }
                     GaugeCard(title: "Processeur", value: gauges.cpu,
-                              caption: "\(ProcessInfo.processInfo.activeProcessorCount) cœurs", color: .ocre)
+                              caption: "\(ProcessInfo.processInfo.activeProcessorCount) cœurs", color: .ocre,
+                              hint: "Voir les processus qui prennent le plus de processeur") { model.showActivity(.cpu) }
                 }
                 HStack {
                     Button("Chercher ce qui peut partir") {
@@ -171,6 +186,86 @@ struct ProcessList: View {
             .monospacedDigit()
             if divided { Divider() }
         }
+    }
+}
+
+// MARK: Activité
+
+struct ActivityView: View {
+    @EnvironmentObject var model: AppModel
+    @ObservedObject var gauges: Gauges
+    @StateObject private var activity = Activity()
+
+    private var cores: Int { ProcessInfo.processInfo.activeProcessorCount }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                Picker("Trier par", selection: $model.activityOrder) {
+                    Text("Mémoire").tag(ProcessOrder.memory)
+                    Text("Processeur").tag(ProcessOrder.cpu)
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 260)
+                if model.activityOrder == .memory { memory } else { processor }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            Divider()
+            HStack {
+                Text("Processus")
+                Spacer()
+                Text("Processeur").frame(width: 90, alignment: .trailing)
+                Text("Mémoire").frame(width: 90, alignment: .trailing)
+            }
+            .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 24).padding(.vertical, 6)
+            if activity.rows.isEmpty {
+                ProgressView("Lecture des processus…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(model.activityOrder.sort(activity.rows).prefix(100)) { row($0) }
+            }
+        }
+        .task { await activity.watch() }
+    }
+
+    private var memory: some View {
+        let state = gauges.memory
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("\(formatMemory(Int64(state.used))) utilisés sur \(formatMemory(Int64(state.total)))").font(.title3.weight(.semibold))
+            Bar(fraction: state.fraction, color: .sauge).frame(height: 8)
+            Text("Applis \(formatMemory(Int64(state.app))), système \(formatMemory(Int64(state.wired))), compressée \(formatMemory(Int64(state.compressed)))")
+            Text("La mémoire réservée à la puce graphique n'apparaît pas toujours dans la liste.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        .monospacedDigit()
+    }
+
+    private var processor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(gauges.cpu.formatted(.percent.precision(.fractionLength(0)))) du processeur utilisé").font(.title3.weight(.semibold))
+            Bar(fraction: gauges.cpu, color: .ocre).frame(height: 8)
+            Text("Dans la liste, 100 % représente un cœur entier. Ce Mac en a \(cores).")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        .monospacedDigit()
+    }
+
+    private func row(_ process: ProcessRow) -> some View {
+        HStack {
+            Group {
+                if let icon = NSRunningApplication(processIdentifier: process.id)?.icon {
+                    Image(nsImage: icon).resizable()
+                } else {
+                    Image(systemName: "gearshape").foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 20, height: 20)
+            Text(process.name).lineLimit(1)
+            Spacer()
+            Text("\(process.cpu.formatted(.number.precision(.fractionLength(1)))) %").frame(width: 90, alignment: .trailing)
+            Text(formatMemory(process.memory)).frame(width: 90, alignment: .trailing)
+        }
+        .monospacedDigit()
+        .help("Processus \(process.id)")
     }
 }
 

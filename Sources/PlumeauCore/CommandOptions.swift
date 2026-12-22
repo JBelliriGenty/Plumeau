@@ -9,7 +9,7 @@ public struct UsageError: Error, Equatable, LocalizedError {
 /// Lecture des arguments de la commande `plumeau`. Tout argument inconnu est une erreur.
 public struct CommandOptions: Equatable, Sendable {
     public enum Command: String, CaseIterable, Sendable {
-        case etat, nettoyer, gros, doublons, traces, applis, desinstaller, maj, carte
+        case etat, processus, nettoyer, gros, doublons, traces, applis, desinstaller, maj, carte
         case demarrage, entretien, securite, historique, restaurer, version, aide
 
         /// Commandes qui peuvent mettre des fichiers à la corbeille.
@@ -19,7 +19,7 @@ public struct CommandOptions: Equatable, Sendable {
         var arguments: ClosedRange<Int> {
             switch self {
             case .desinstaller, .restaurer: return 1...1
-            case .carte, .entretien, .aide: return 0...1
+            case .carte, .entretien, .processus, .aide: return 0...1
             case .demarrage: return 0...2
             default: return 0...0
             }

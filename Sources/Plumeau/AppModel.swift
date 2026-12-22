@@ -4,7 +4,7 @@ import PlumeauSystem
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview, junk, large, duplicates, privacy, apps, updates, map, startup, security, history
+    case overview, junk, large, duplicates, privacy, apps, updates, map, activity, startup, security, history
     var id: String { rawValue }
 
     var title: String {
@@ -17,6 +17,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .privacy: return "Traces de navigation"
         case .updates: return "Mises à jour"
         case .map: return "Carte du disque"
+        case .activity: return "Activité"
         case .startup: return "Optimisation"
         case .security: return "Sécurité"
         case .history: return "Historique"
@@ -33,6 +34,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .privacy: return "hand.raised"
         case .updates: return "arrow.down.circle"
         case .map: return "chart.bar.xaxis"
+        case .activity: return "waveform.path.ecg"
         case .startup: return "bolt"
         case .security: return "lock.shield"
         case .history: return "clock.arrow.circlepath"
@@ -45,7 +47,7 @@ extension Section {
         (nil, [.overview]),
         ("Faire de la place", [.junk, .large, .duplicates, .privacy]),
         ("Applis", [.apps, .updates]),
-        ("Ce Mac", [.map, .startup, .security]),
+        ("Ce Mac", [.map, .activity, .startup, .security]),
         (nil, [.history]),
     ]
 }
@@ -84,6 +86,21 @@ final class Gauges: ObservableObject {
     func refreshDisk() { disk = SystemProbe.disk() }
 }
 
+/// Processus de l'écran Activité, relus tant qu'il est affiché.
+@MainActor
+final class Activity: ObservableObject {
+    @Published private(set) var rows: [ProcessRow] = []
+
+    func watch() async {
+        while !Task.isCancelled {
+            if rows.isEmpty || NSApp.occlusionState.contains(.visible) {
+                rows = await Task.detached { SystemProbe.processes() }.value
+            }
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+}
+
 struct MapRow: Identifiable, Sendable {
     var id: String { path }
     let path: String
@@ -104,6 +121,7 @@ final class AppModel: ObservableObject {
 
     let gauges = Gauges()
     @Published var processes: [ProcessRow] = []
+    @Published var activityOrder = ProcessOrder.memory
 
     @Published var junk: [CleanItem] = []
     @Published var junkScanned = false
@@ -161,8 +179,13 @@ final class AppModel: ObservableObject {
         case .map: if mapRows.isEmpty { loadMap(home) }
         case .security: checks = await Task.detached { SystemProbe.securityChecks() }.value
         case .history: history = journal.entries()
-        case .junk, .large, .duplicates, .privacy, .updates: break
+        case .junk, .large, .duplicates, .privacy, .updates, .activity: break
         }
+    }
+
+    func showActivity(_ order: ProcessOrder) {
+        activityOrder = order
+        section = .activity
     }
 
     // MARK: Mise à jour de Plumeau
