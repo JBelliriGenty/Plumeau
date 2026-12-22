@@ -161,6 +161,11 @@ public struct PrivacyScanner: Sendable {
         if let profile, profile != "Default" { name += ", profil \(UUID(uuidString: profile) == nil ? profile : String(profile.prefix(8)))" }
         return CleanItem(path: path, name: "\(name) : \(trace.title)", purpose: .privacy,
                          size: companions.reduce(identity.allocated, +), identity: identity, owner: browser.bundleID,
-                         note: open ? "Navigateur ouvert : fermez-le d'abord." : trace.note)
+                         note: [open ? "Navigateur ouvert : fermez-le d'abord." : nil, trace.note].compactMap { $0 }.joined(separator: " ").nilIfEmpty)
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self
     }
 }

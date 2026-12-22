@@ -14,7 +14,7 @@ plumeau : nettoyage du Mac depuis le terminal
   applis                     applis installées
   desinstaller NOM           une appli et ses restes
   maj                        mises à jour disponibles (interroge Internet)
-  carte [DOSSIER]            place occupée, dossier par dossier
+  carte [DOSSIER]            place occupée par dossier (« / » pour tout le disque)
   demarrage [activer|desactiver IDENTIFIANT]
   entretien [\(Maintenance.allCases.map(\.rawValue).joined(separator: "|"))]
   securite                   Wazuh, FileVault, SIP, Gatekeeper, pare-feu
@@ -183,14 +183,14 @@ func run(_ options: CommandOptions) async throws -> Int32 {
         if !folder.hasPrefix("/") { folder = FileManager.default.currentDirectoryPath + "/" + folder }
         while folder.count > 1, folder.hasSuffix("/") { folder.removeLast() }
         guard FileIdentity.read(folder)?.kind == .directory else { throw UsageError("Dossier introuvable : \(folder)") }
-        let skipped: Set<String> = [engine.home + "/Library/Mobile Documents", engine.home + "/Library/CloudStorage"]
-        let walker = DiskWalker()
-        let rows = walker.children(of: folder)
-            .filter { !skipped.contains($0.path) && $0.identity.kind != .symlink }
-            .map { ItemOutput(path: $0.path, size: walker.allocatedSize(of: $0.path, skipping: skipped), chosen: false, note: nil) }
-            .sorted { $0.size > $1.size }
-        if options.json { try printJSON(rows) } else {
-            for row in rows where row.size > 0 { print("\(column(format(row.size)))  \(safe(row.path))") }
+        let map = DiskMap.scan(folder)
+        if options.json { try printJSON(map.rows) } else {
+            for row in map.rows {
+                print("\(column(format(row.size)))  \(safe(row.path ?? row.name))\(row.note.map { "  (\($0))" } ?? "")")
+            }
+            if !map.unreadable.isEmpty {
+                print("\(counted(map.unreadable.count, "dossier illisible non compté", "dossiers illisibles non comptés")).")
+            }
         }
 
     case .demarrage:

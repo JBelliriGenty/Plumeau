@@ -437,7 +437,7 @@ struct UpdatesView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("La vérification interroge l'App Store et le site de chaque éditeur. Plumeau n'installe rien lui-même.")
+                Text("La vérification interroge l'App Store et le site de chaque éditeur. Plumeau n'installe pas les mises à jour des autres applis.")
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Vérifier") { Task { await model.checkUpdates() } }.disabled(model.busy.contains(.updates))
@@ -566,37 +566,67 @@ struct AppsView: View {
 struct MapView: View {
     @EnvironmentObject var model: AppModel
 
+    private var title: String {
+        model.mapPath == "/" ? "Tout le disque" : (model.mapPath as NSString).abbreviatingWithTildeInPath
+    }
+
     var body: some View {
-        let largest = Double(model.mapRows.first?.size ?? 1)
+        let largest = Double(model.map.rows.first?.size ?? 1)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Button { model.loadMap((model.mapPath as NSString).deletingLastPathComponent) } label: {
                     Label("Dossier parent", systemImage: "chevron.up")
                 }
-                .disabled(model.mapPath == model.home)
-                Text((model.mapPath as NSString).abbreviatingWithTildeInPath).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                .disabled(model.mapPath == "/")
+                Text(title).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
                 Spacer()
-                Text(format(model.mapRows.reduce(0) { $0 + $1.size })).monospacedDigit()
+                if model.busy.contains(.map) {
+                    ProgressView().controlSize(.small)
+                    Text("Calcul en cours").foregroundStyle(.secondary)
+                } else {
+                    Button("Actualiser") { model.loadMap(model.mapPath, again: true) }
+                }
+                Text(format(model.map.rows.reduce(0) { $0 + $1.size })).monospacedDigit()
             }
             .padding(16)
-            if model.busy.contains(.map) {
-                ProgressView("Calcul des tailles…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(model.mapRows) { row in
-                    Button { if row.isFolder { model.loadMap(row.path) } else { model.reveal(row.path) } } label: {
-                        HStack {
-                            Image(systemName: row.isFolder ? "folder" : "doc").foregroundStyle(.secondary).frame(width: 20)
-                            Text(row.name).lineLimit(1).frame(width: 220, alignment: .leading)
-                            Bar(fraction: Double(row.size) / largest, color: .plume).frame(height: 10)
-                            Text(format(row.size)).monospacedDigit().frame(width: 90, alignment: .trailing)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu { Button("Afficher dans le Finder") { model.reveal(row.path) } }
+            if !model.map.unreadable.isEmpty { unreadable }
+            List(model.map.rows) { row in
+                if let path = row.path {
+                    Button { if row.kind == .folder { model.loadMap(path) } else { model.reveal(path) } } label: { line(row, largest) }
+                        .buttonStyle(.plain)
+                        .contextMenu { Button("Afficher dans le Finder") { model.reveal(path) } }
+                } else {
+                    line(row, largest)
                 }
             }
         }
+    }
+
+    private func line(_ row: MapRow, _ largest: Double) -> some View {
+        HStack {
+            Image(systemName: row.kind == .folder ? "folder" : row.kind == .file ? "doc" : "internaldrive")
+                .foregroundStyle(.secondary).frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name).lineLimit(1)
+                if let note = row.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+            }
+            .frame(width: 220, alignment: .leading)
+            Bar(fraction: Double(row.size) / largest, color: row.kind == .other ? .ocre : .plume).frame(height: 10)
+            Text(format(row.size)).monospacedDigit().frame(width: 90, alignment: .trailing)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var unreadable: some View {
+        HStack {
+            Image(systemName: "lock.fill").foregroundStyle(Color.ocre)
+            Text("\(counted(model.map.unreadable.count, "dossier illisible n'est pas compté", "dossiers illisibles ne sont pas comptés")). L'accès complet au disque en ouvre une partie.")
+                .help(model.map.unreadable.prefix(20).joined(separator: "\n"))
+            Spacer()
+            Button("Ouvrir les réglages") { model.openFullDiskAccess() }
+        }
+        .padding(12)
+        .background(Color.ocre.opacity(0.12))
     }
 }
 

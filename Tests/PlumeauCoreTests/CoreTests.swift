@@ -453,4 +453,24 @@ final class CoreTests: XCTestCase {
         XCTAssertThrowsError(try CommandOptions.parse(["processus", "memoire", "x"], currentDirectory: "/"))
         XCTAssertThrowsError(try CommandOptions.parse(["processus", "--appliquer"], currentDirectory: "/"))
     }
+
+    // MARK: Carte du disque
+
+    func testVolumeUsageKeepsOnlyTheUsersContainer() throws {
+        func volume(_ id: String, _ role: String?, _ size: Int, _ name: String = "x") -> [String: Any] {
+            ["DeviceIdentifier": id, "Roles": role.map { [$0] } ?? [], "CapacityInUse": size, "Name": name]
+        }
+        let plist: [String: Any] = ["Containers": [
+            ["Volumes": [volume("disk1s1", "Preboot", 999)]],
+            ["Volumes": [volume("disk3s1", "System", 10), volume("disk3s2", "Preboot", 3), volume("disk3s3", "Recovery", 4),
+                         volume("disk3s5", "Data", 500), volume("disk3s6", "VM", 20), volume("disk3s7", nil, 90, "Jeux")]],
+        ]]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        let usage = try XCTUnwrap(VolumeUsage.parse(data, device: "disk3s5"))
+        XCTAssertEqual(usage.data, 500)
+        XCTAssertEqual(usage.others.map(\.name), ["Volume « Jeux »", "Mémoire d'échange", "macOS", "Démarrage et restauration"])
+        XCTAssertEqual(usage.others.map(\.size), [90, 20, 10, 7])
+        XCTAssertNil(VolumeUsage.parse(data, device: "disk9s9"))
+        XCTAssertNil(VolumeUsage.parse(Data("x".utf8), device: "disk3s5"))
+    }
 }

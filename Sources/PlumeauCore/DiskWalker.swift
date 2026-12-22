@@ -10,35 +10,56 @@ public struct DiskWalker: Sendable {
         public let identity: FileIdentity
     }
 
-    public func children(of path: String) -> [Entry] {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else { return [] }
-        return names.compactMap { name in
+    public func children(of path: String) -> [Entry] { listing(of: path).entries }
+
+    /// `denied` : le dossier existe, mais son contenu est refusé.
+    public func listing(of path: String) -> (entries: [Entry], denied: Bool) {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else {
+            return ([], FileIdentity.read(path)?.kind == .directory)
+        }
+        return (names.compactMap { name in
             let full = path == "/" ? "/" + name : path + "/" + name
             guard let identity = FileIdentity.read(full) else { return nil }
             return Entry(path: full, name: name, identity: identity)
-        }
+        }, false)
+    }
+
+    public struct Measure: Sendable {
+        public var size: Int64 = 0
+        public var unreadable: [String] = []
     }
 
     /// Place occupée sur le disque. Un fichier à plusieurs liens physiques ne compte qu'une fois.
     public func allocatedSize(of path: String, skipping: Set<String> = []) -> Int64 {
-        guard let root = FileIdentity.read(path) else { return 0 }
-        guard root.kind == .directory else { return root.kind == .file ? root.allocated : 0 }
-        var total = root.allocated
+        measure(path, skipping: skipping).size
+    }
+
+    public func measure(_ path: String, skipping: Set<String> = []) -> Measure {
+        var result = Measure()
+        guard let root = FileIdentity.read(path) else { return result }
+        guard root.kind == .directory else {
+            result.size = root.kind == .file ? root.allocated : 0
+            return result
+        }
+        result.size = root.allocated
+        guard !root.isDataless else { return result }
         var seen = Set<UInt64>()
         var stack = [path]
         while let current = stack.popLast() {
-            if Task.isCancelled { return total }
-            for entry in children(of: current) where !skipping.contains(entry.path) {
+            if Task.isCancelled { return result }
+            let (entries, denied) = listing(of: current)
+            if denied { result.unreadable.append(current) }
+            for entry in entries where !skipping.contains(entry.path) {
                 let id = entry.identity
                 guard id.device == root.device else { continue }
                 if id.kind == .directory {
-                    total += id.allocated
+                    result.size += id.allocated
                     if !id.isDataless { stack.append(entry.path) }
                 } else if id.links < 2 || seen.insert(id.inode).inserted {
-                    total += id.allocated
+                    result.size += id.allocated
                 }
             }
         }
-        return total
+        return result
     }
 }

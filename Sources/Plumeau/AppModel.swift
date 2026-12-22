@@ -101,14 +101,6 @@ final class Activity: ObservableObject {
     }
 }
 
-struct MapRow: Identifiable, Sendable {
-    var id: String { path }
-    let path: String
-    let name: String
-    let size: Int64
-    let isFolder: Bool
-}
-
 @MainActor
 final class AppModel: ObservableObject {
     let home: String
@@ -144,7 +136,9 @@ final class AppModel: ObservableObject {
     @Published var busy: Set<Section> = []
 
     @Published var mapPath: String
-    @Published var mapRows: [MapRow] = []
+    @Published var map = DiskMap()
+    /// Dossiers déjà mesurés, pour remonter sans tout recalculer.
+    private var mapCache: [String: DiskMap] = [:]
     private var mapTask: Task<Void, Never>?
 
     @Published var release: PlumeauRelease?
@@ -160,7 +154,8 @@ final class AppModel: ObservableObject {
     init() {
         let engine = Engine()
         home = engine.home
-        mapPath = engine.home
+        // Un faux dossier personnel sert aux essais : la carte ne doit pas en sortir.
+        mapPath = engine.home == NSHomeDirectory() ? "/" : engine.home
         pathGuard = engine.pathGuard
         journal = engine.journal
         cleaner = engine.cleaner
@@ -176,7 +171,7 @@ final class AppModel: ObservableObject {
             self.agents = await agents
             if section == .startup { snapshots = await Task.detached { Maintenance.localSnapshots() }.value }
         case .apps: await loadApps()
-        case .map: if mapRows.isEmpty { loadMap(home) }
+        case .map: if map.rows.isEmpty, !busy.contains(.map) { loadMap(mapPath) }
         case .security: checks = await Task.detached { SystemProbe.securityChecks() }.value
         case .history: history = journal.entries()
         case .junk, .large, .duplicates, .privacy, .updates, .activity: break
@@ -313,27 +308,31 @@ final class AppModel: ObservableObject {
         selection.formUnion(new.filter(\.preselected).map(\.path))
     }
 
-    func loadMap(_ path: String) {
+    func loadMap(_ path: String, again: Bool = false) {
         mapTask?.cancel()
         mapPath = path
-        mapRows = []
-        busy.insert(.map)
-        let skipped: Set<String> = [home + "/Library/Mobile Documents", home + "/Library/CloudStorage"]
-        mapTask = Task {
-            let work = Task.detached { () -> [MapRow] in
-                let walker = DiskWalker()
-                return walker.children(of: path).compactMap { entry in
-                    guard !Task.isCancelled, !skipped.contains(entry.path), entry.identity.kind != .symlink else { return nil }
-                    return MapRow(path: entry.path, name: entry.name,
-                                  size: walker.allocatedSize(of: entry.path, skipping: skipped),
-                                  isFolder: entry.identity.kind == .directory && !entry.identity.isDataless)
-                }
-                .filter { $0.size > 0 }.sorted { $0.size > $1.size }
-            }
-            let rows = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-            guard !Task.isCancelled else { return }
-            mapRows = rows
+        if again { mapCache = [:] }
+        if let known = mapCache[path] {
+            map = known
             busy.remove(.map)
+            return
+        }
+        map = DiskMap()
+        busy.insert(.map)
+        mapTask = Task {
+            let (partial, feed) = AsyncStream.makeStream(of: DiskMap.self, bufferingPolicy: .bufferingNewest(1))
+            let work = Task.detached { () -> DiskMap in
+                defer { feed.finish() }
+                return DiskMap.scan(path) { feed.yield($0) }
+            }
+            await withTaskCancellationHandler {
+                for await step in partial where !Task.isCancelled { map = step }
+                let result = await work.value
+                guard !Task.isCancelled else { return }
+                map = result
+                mapCache[path] = result
+                busy.remove(.map)
+            } onCancel: { work.cancel() }
         }
     }
 

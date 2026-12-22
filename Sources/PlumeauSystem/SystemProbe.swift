@@ -144,9 +144,10 @@ public enum SystemProbe {
         .sorted { $0.memory > $1.memory }
     }
 
+    /// Dans le doute, le fichier est considéré comme ouvert. Sans résultat, lsof se tait et rend 1.
     public static func isOpen(_ paths: [String]) -> Bool {
-        let output = run("/usr/sbin/lsof", ["-t", "--"] + paths)
-        return output.text.split(separator: "\n").contains { Int32($0) != nil }
+        let output = run("/usr/sbin/lsof", ["-w", "-t", "--"] + paths)
+        return !(output.text.isEmpty && (output.status == 0 || output.status == 1))
     }
 
     // MARK: Lancement automatique
