@@ -1,12 +1,12 @@
 #!/bin/bash
 # Installe ou met à jour Plumeau : la dernière version publiée ou, s'il n'y en a pas encore, une compilation du code.
-# L'ancienne version est gardée dans Téléchargements. PLUMEAU_DOSSIER change le dossier d'installation.
+# L'ancienne version va à la corbeille, ou reste dans Téléchargements si macOS n'a pas la commande trash. PLUMEAU_DOSSIER change le dossier d'installation.
 set -euo pipefail
 
 arreter() { echo "$1" >&2; exit 1; }
 
 installer() {
-  local depot=https://github.com/JBelliriGenty/Plumeau travail dossier page version archive attendu recu neuve
+  local ancienne="" depot=https://github.com/JBelliriGenty/Plumeau travail dossier page version archive attendu recu neuve
   [ "$(uname)" = Darwin ] || arreter "Plumeau ne fonctionne que sur Mac."
   [ "$(id -u)" -ne 0 ] || arreter "Relancez sans sudo."
   travail="$(mktemp -d)"
@@ -49,16 +49,18 @@ installer() {
 
   mkdir -p "$dossier"
   if [ -e "$dossier/Plumeau.app" ]; then
-    local ancienne
     ancienne="$HOME/Downloads/Plumeau-ancien-$(date +%Y%m%d-%H%M%S).app"
     mv "$dossier/Plumeau.app" "$ancienne" || arreter "macOS empêche de remplacer Plumeau. Autorisez le Terminal dans Réglages Système, Confidentialité et sécurité, Gestion des apps."
-    echo "Ancienne version gardée : $ancienne"
     mv "$neuve" "$dossier/" || { mv "$ancienne" "$dossier/Plumeau.app"; arreter "Échec, l'ancienne version a été remise en place."; }
   else
     mv "$neuve" "$dossier/"
   fi
   echo "Installé dans $dossier."
   "$dossier/Plumeau.app/Contents/Helpers/plumeau" version || true
+  if [ -n "$ancienne" ]; then
+    if [ -x /usr/bin/trash ] && /usr/bin/trash "$ancienne"; then echo "Ancienne version mise à la corbeille."
+    else echo "Ancienne version gardée : $ancienne"; fi
+  fi
   if [ -z "${PLUMEAU_DOSSIER:-}" ]; then open "$dossier/Plumeau.app"; fi
 }
 
