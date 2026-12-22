@@ -55,6 +55,12 @@ Its signature is local too, so macOS asks for Full Disk Access again after each 
 
 To release: change `VERSION` on `main`. GitHub Actions tests, builds and publishes it.
 
+## Install or update
+
+    curl -fsSL https://raw.githubusercontent.com/JBelliriGenty/Plumeau/main/scripts/installer.sh | bash
+
+It takes the latest release, or builds the code if none exists, and keeps the previous app in Downloads.
+
 ## License
 
 [MIT](LICENSE)
