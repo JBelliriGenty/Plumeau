@@ -23,7 +23,7 @@ public enum SophosCache {
             switch self {
             case .cancelled: return "Annulé. Rien n'a été fait."
             case .unexpectedFolder: return "Le dossier de Sophos est absent ou n'a pas la forme attendue. Rien n'a été fait."
-            case .protected: return "macOS ou Sophos protège ce dossier. Plumeau s'est arrêté et n'essaie pas de contourner cette protection."
+            case .protected: return "macOS ou Sophos protège ce dossier. Rien n'a été effacé. Plumeau s'est arrêté et n'essaie pas de contourner cette protection."
             case .failed(let text): return "Échec : \(text)"
             }
         }
@@ -45,7 +45,8 @@ public enum SophosCache {
         if action == .empty {
             lines += [
                 "[ -z \"$(chflags -R nouchg,noschg \"$p\" 2>&1 | grep -m1 'not permitted')\" ] || exit 4",
-                "[ -z \"$(find -x \"$p\" -mindepth 1 -delete 2>&1 | grep -m1 'not permitted')\" ] || exit 4",
+                // Dès ici des fichiers partent : un refus compte comme « en partie », jamais comme « rien n'a été fait ».
+                "find -x \"$p\" -mindepth 1 -delete >/dev/null 2>&1",
                 "[ -z \"$(ls -A \"$p\")\" ] || r=1",
             ]
         }
