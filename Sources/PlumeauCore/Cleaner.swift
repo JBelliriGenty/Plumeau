@@ -100,7 +100,9 @@ public struct Cleaner: Sendable {
 
     /// L'appli d'abord. Si elle ne peut pas partir, ses données restent : une appli sans ses réglages serait cassée.
     public func uninstall(_ items: [CleanItem]) -> CleanReport {
-        let bundles = items.filter { $0.purpose == .appBundle }, others = items.filter { $0.purpose != .appBundle }
+        // Déjà supprimée depuis le Finder : il ne reste que ses fichiers à retirer.
+        let bundles = items.filter { $0.purpose == .appBundle && FileIdentity.read($0.path) != nil }
+        let others = items.filter { $0.purpose != .appBundle }
         var report = clean(bundles)
         guard report.failures.isEmpty else {
             report.failures += others.map { ($0.path, "Gardé, car l'appli n'a pas pu être retirée.") }

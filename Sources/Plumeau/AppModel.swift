@@ -120,6 +120,8 @@ final class AppModel: ObservableObject {
     @Published var snapshots: [String] = []
     @Published var apps: [InstalledApp] = []
     @Published var plan: UninstallPlan?
+    /// Applis disparues pendant que Plumeau était ouvert, et dont il reste des fichiers.
+    @Published var removedApps: [InstalledApp] = []
     @Published var selection: Set<String> = []
     @Published var busy: Set<Section> = []
 
@@ -149,7 +151,7 @@ final class AppModel: ObservableObject {
             self.processes = await processes
             self.agents = await agents
             if section == .startup { snapshots = await Task.detached { Maintenance.localSnapshots() }.value }
-        case .apps: if apps.isEmpty { await loadApps() }
+        case .apps: await loadApps()
         case .map: if mapRows.isEmpty { loadMap(home) }
         case .security: checks = await Task.detached { SystemProbe.securityChecks() }.value
         case .history: history = journal.entries()
@@ -224,7 +226,17 @@ final class AppModel: ObservableObject {
     func loadApps() async {
         busy.insert(.apps); defer { busy.remove(.apps) }
         let scanner = AppScanner(pathGuard: pathGuard)
-        apps = await Task.detached { scanner.installedApps() }.value
+        let known = apps + removedApps
+        let (installed, removed) = await Task.detached { () -> ([InstalledApp], [InstalledApp]) in
+            let installed = scanner.installedApps()
+            let removed = known.filter { app in
+                FileIdentity.read(app.path) == nil && !scanner.plan(for: app, installed: installed).leftovers.isEmpty
+            }
+            return (installed, removed)
+        }.value
+        apps = installed
+        removedApps = removed
+        if let plan, !(installed + removed).contains(where: { $0.path == plan.app.path }) { self.plan = nil }
     }
 
     func choose(_ app: InstalledApp) async {

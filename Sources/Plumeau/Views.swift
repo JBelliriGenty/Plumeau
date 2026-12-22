@@ -374,20 +374,11 @@ struct AppsView: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 TextField("Chercher une appli", text: $query.text).textFieldStyle(.roundedBorder).padding(12)
-                List(shown) { app in
-                    Button { Task { await model.choose(app) } } label: {
-                        HStack {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable().frame(width: 26, height: 26)
-                            VStack(alignment: .leading) {
-                                Text(app.name)
-                                Text(app.version ?? "Version inconnue").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
+                List {
+                    ForEach(shown) { row($0) }
+                    if !model.removedApps.isEmpty {
+                        SwiftUI.Section("Supprimées, avec des restes") { ForEach(model.removedApps) { row($0) } }
                     }
-                    .buttonStyle(.plain)
-                    .listRowBackground(model.plan?.app.id == app.id ? Color.plume.opacity(0.18) : Color.clear)
                 }
             }
             .frame(width: 270)
@@ -400,12 +391,34 @@ struct AppsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            // Une appli a pu être retirée depuis le Finder.
+            Task { await model.loadApps() }
+        }
+    }
+
+    private func row(_ app: InstalledApp) -> some View {
+        Button { Task { await model.choose(app) } } label: {
+            HStack {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable().frame(width: 26, height: 26)
+                VStack(alignment: .leading) {
+                    Text(app.name)
+                    Text(app.version ?? "Version inconnue").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(model.plan?.app.id == app.id ? Color.plume.opacity(0.18) : Color.clear)
     }
 
     private func planView(_ plan: UninstallPlan) -> some View {
         VStack(spacing: 0) {
             List {
-                SwiftUI.Section("Appli") { ItemRow(item: plan.bundle) }
+                if FileIdentity.read(plan.app.path) != nil {
+                    SwiftUI.Section("Appli") { ItemRow(item: plan.bundle) }
+                }
                 if plan.app.hasSystemComponents {
                     Label("Cette appli installe des composants système. Utilisez d'abord le désinstalleur de l'éditeur s'il existe.",
                           systemImage: "exclamationmark.triangle").foregroundStyle(Color.ocre)
@@ -419,7 +432,7 @@ struct AppsView: View {
                     }
                 }
             }
-            TrashBar(items: [plan.bundle] + plan.leftovers, section: .apps)
+            TrashBar(items: (FileIdentity.read(plan.app.path) != nil ? [plan.bundle] : []) + plan.leftovers, section: .apps)
         }
     }
 }

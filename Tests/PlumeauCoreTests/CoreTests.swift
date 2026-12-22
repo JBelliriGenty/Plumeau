@@ -416,4 +416,14 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: home + "/Library/Application Support/com.acme.foo/data"))
         XCTAssertEqual(try cleaner().0.uninstall([plan.bundle] + plan.leftovers).trashed.count, 2)
     }
+
+    func testLeftoversOfAnAppAlreadyRemoved() throws {
+        try app("Foo", "com.acme.foo"); try folder(home + "/Library/Application Support/com.acme.foo")
+        let scanner = AppScanner(pathGuard: pathGuard, systemLibrary: system)
+        let foo = scanner.installedApps()[0]
+        try FileManager.default.removeItem(atPath: foo.path)
+        let plan = scanner.plan(for: foo, installed: scanner.installedApps())
+        let report = try cleaner().0.uninstall([plan.bundle] + plan.leftovers)
+        XCTAssertEqual(report.trashed.count, 1); XCTAssertTrue(report.failures.isEmpty)
+    }
 }
