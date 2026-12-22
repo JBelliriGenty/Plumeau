@@ -53,7 +53,7 @@ The Command Line Tools are enough, Xcode is not needed.
 The app is not notarized by Apple, so macOS blocks a copy downloaded with a browser. Building it yourself avoids that.
 Its signature is local too, so macOS asks for Full Disk Access again after each update.
 
-To release: change `VERSION`, then push the matching tag, such as `v0.3.0`. GitHub Actions tests, builds and publishes.
+To release: change `VERSION` on `main`. GitHub Actions tests, builds and publishes it.
 
 ## License
 

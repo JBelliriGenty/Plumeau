@@ -1,22 +1,53 @@
-name: Release
+name: Test and release
+# Every push is tested. On main, a VERSION that has no release yet is published.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+  pull_request:
 permissions:
-  contents: write
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  release:
+  build:
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Check that the tag matches VERSION
-        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
       - run: swift test
       - run: scripts/build-app.sh
-      - name: Publish
+      - run: scripts/essai-mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plumeau
+          path: |
+            VERSION
+            dist/Plumeau-*.zip
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: plumeau
+      - name: Publish a new version
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "dist/Plumeau-$(cat VERSION).zip" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="$(cat VERSION)"
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]]
+          releases="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
+          if grep -qxF "v$version" <<<"$releases"; then
+            echo "v$version is already published."
+          else
+            gh release create "v$version" "dist/Plumeau-$version.zip" --target "$GITHUB_SHA" --title "Plumeau $version" --generate-notes
+          fi
