@@ -15,8 +15,9 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 lipo -create "${folders[@]/%//Plumeau}" -output "$APP/Contents/MacOS/Plumeau"
 lipo -create "${folders[@]/%//PlumeauCLI}" -output "$APP/Contents/Helpers/plumeau"
-ICONS="$(mktemp -d)/Plumeau.iconset"
-mkdir "$ICONS"
+ICONS=.build/Plumeau.iconset
+rm -rf "$ICONS"
+mkdir -p "$ICONS"
 for size in 16 32 128 256 512; do
   sips -z $size $size Resources/icone.png --out "$ICONS/icon_${size}x${size}.png" >/dev/null
   sips -z $((size * 2)) $((size * 2)) Resources/icone.png --out "$ICONS/icon_${size}x${size}@2x.png" >/dev/null
