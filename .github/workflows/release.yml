@@ -92,17 +92,24 @@ jobs:
           fi
   retry:
     needs: [check, build]
-    # "cancelled" with a run that goes on means that no macOS runner was found. A failed build is not retried.
+    # "cancelled" means that no macOS runner was found, or that a newer push took over, which the script checks.
+    # always() is needed: cancelled() is also true when only a needed job was cancelled. A failed build is not retried.
     if: >-
-      !cancelled() && needs.build.result == 'cancelled' && github.ref == 'refs/heads/main'
+      always() && needs.build.result == 'cancelled' && github.ref == 'refs/heads/main'
       && needs.check.outputs.unpublished == 'true' && fromJSON(inputs.attempt || '1') < 20
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: write
+      contents: read
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ATTEMPT: ${{ inputs.attempt || 1 }}
-        run: gh workflow run release.yml --ref main -f attempt="$((ATTEMPT + 1))"
+        run: |
+          if [ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" != "$GITHUB_SHA" ]; then
+            echo "A newer commit has its own run."
+          else
+            gh workflow run release.yml --ref main -f attempt="$((ATTEMPT + 1))"
+          fi
