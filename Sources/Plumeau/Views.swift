@@ -385,7 +385,7 @@ struct SophosBanner: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.sophosSize.map { "Cache de Sophos : \(format($0))" } ?? "Sophos garde un cache sur ce Mac").font(.headline)
                 Text("Ces copies de secours contre les rançongiciels peuvent gonfler à cause de fausses alertes. Il faut un mot de passe administrateur pour les mesurer.")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(.secondary).lineLimit(4)
                 Link("Lire la fiche de Sophos", destination: SophosCache.help)
             }
             Spacer()
@@ -418,7 +418,7 @@ struct SafariAccessBanner: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("macOS cache les données de Safari").font(.headline)
                 Text("Ajoutez Plumeau dans Réglages Système, Confidentialité et sécurité, Accès complet au disque. Quittez puis rouvrez Plumeau, et relancez l'analyse.")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(.secondary).lineLimit(4)
             }
             Spacer()
             Button("Ouvrir les réglages") { model.openFullDiskAccess() }
