@@ -49,7 +49,8 @@ installer() {
 
   mkdir -p "$dossier"
   if [ -e "$dossier/Plumeau.app" ]; then
-    ancienne="$HOME/Downloads/Plumeau-ancien-$(date +%Y%m%d-%H%M%S).app"
+    # Sans « .app », sinon macOS peut donner l'accès au disque à l'ancienne copie plutôt qu'à la nouvelle.
+    ancienne="$HOME/Downloads/Plumeau-$(date +%Y%m%d-%H%M%S).ancien"
     mv "$dossier/Plumeau.app" "$ancienne" || arreter "macOS empêche de remplacer Plumeau. Autorisez le Terminal dans Réglages Système, Confidentialité et sécurité, Gestion des apps."
     mv "$neuve" "$dossier/" || { mv "$ancienne" "$dossier/Plumeau.app"; arreter "Échec, l'ancienne version a été remise en place."; }
   else
