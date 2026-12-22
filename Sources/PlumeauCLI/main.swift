@@ -1,0 +1,229 @@
+import Foundation
+import PlumeauCore
+import PlumeauSystem
+
+let help = """
+plumeau : nettoyage du Mac depuis le terminal
+
+  etat                       disque, mémoire et processus les plus lourds
+  nettoyer                   caches, journaux, fichiers de développement
+  gros [--min Mo]            gros fichiers (100 Mo par défaut)
+  doublons [--min Mo]        fichiers identiques (1 Mo par défaut)
+  traces                     historique et cookies des navigateurs
+  applis                     applis installées
+  desinstaller NOM           une appli et ses restes
+  maj                        mises à jour disponibles (interroge Internet)
+  carte [DOSSIER]            place occupée, dossier par dossier
+  demarrage [activer|desactiver IDENTIFIANT]
+  entretien [\(Maintenance.allCases.map(\.rawValue).joined(separator: "|"))]
+  securite                   Wazuh, FileVault, SIP, Gatekeeper, pare-feu
+  historique                 opérations passées
+  restaurer NUMERO           remettre un élément en place
+
+Sans --appliquer, nettoyer, gros, doublons, traces et desinstaller montrent seulement
+ce qui partirait. Avec --appliquer, tout va à la corbeille ; rien n'est effacé.
+
+  --appliquer                mettre à la corbeille
+  --seulement CHEMIN         ne prendre que ce fichier (option répétable)
+  --tout                     prendre aussi ce qui n'est pas coché d'office
+  --json                     sortie pour un script
+"""
+
+struct ItemOutput: Encodable {
+    let path: String, size: Int64, chosen: Bool, note: String?
+}
+
+struct RemovalOutput: Encodable {
+    struct Failure: Encodable { let path: String, reason: String }
+    let applied: Bool
+    let items: [ItemOutput]
+    let trashed: [String]
+    let failures: [Failure]
+}
+
+func fail(_ text: String, code: Int32) -> Never {
+    FileHandle.standardError.write(Data((text + "\n").utf8))
+    exit(code)
+}
+
+func printJSON<T: Encodable>(_ value: T) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    encoder.dateEncodingStrategy = .iso8601
+    print(String(decoding: try encoder.encode(value), as: UTF8.self))
+}
+
+/// Un nom de fichier peut contenir des caractères de contrôle : ils ne doivent pas piloter le terminal.
+func safe(_ text: String) -> String {
+    String(String.UnicodeScalarView(text.unicodeScalars.map { $0.properties.generalCategory == .control ? "?" : $0 }))
+}
+
+func column(_ text: String) -> String { String(repeating: " ", count: max(0, 10 - text.count)) + text }
+
+func remove(_ items: [CleanItem], _ options: CommandOptions, _ engine: Engine, groups: [DuplicateGroup]? = nil) throws -> Int32 {
+    var chosen = try options.choose(from: items)
+    if let groups, options.all { chosen = groups.flatMap { $0.items.dropFirst() } }
+    let paths = Set(chosen.map(\.path))
+    if !options.json {
+        for item in items {
+            print("\(paths.contains(item.path) ? "[x]" : "[ ]") \(column(format(item.size)))  \(safe(item.path))\(item.note.map { "  (\($0))" } ?? "")")
+        }
+        print("\(counted(chosen.count, "élément retenu", "éléments retenus")), \(format(chosen.reduce(0) { $0 + $1.size })).")
+    }
+    var report: CleanReport?
+    if options.apply {
+        report = groups.map { engine.cleaner.cleanDuplicates($0, selected: paths) } ?? engine.cleaner.clean(chosen)
+    }
+    if options.json {
+        try printJSON(RemovalOutput(
+            applied: options.apply,
+            items: items.map { ItemOutput(path: $0.path, size: $0.size, chosen: paths.contains($0.path), note: $0.note) },
+            trashed: (report?.trashed ?? []).map(\.originalPath),
+            failures: (report?.failures ?? []).map { .init(path: $0.path, reason: $0.reason) }))
+    } else if let report {
+        print("\(counted(report.trashed.count, "élément mis", "éléments mis")) à la corbeille, \(format(report.bytes)).")
+        for failure in report.failures { print("Laissé en place : \(safe(failure.path)) : \(failure.reason)") }
+    } else if !chosen.isEmpty {
+        print("Rien n'a été déplacé. Ajoutez --appliquer pour mettre à la corbeille.")
+    }
+    return (report?.failures ?? []).isEmpty ? 0 : 1
+}
+
+func run(_ options: CommandOptions) async throws -> Int32 {
+    let engine = Engine()
+    let pathGuard = engine.pathGuard
+    switch options.command {
+    case .aide:
+        print(help)
+
+    case .etat:
+        let disk = SystemProbe.disk(), memory = SystemProbe.memory(), processes = SystemProbe.processes()
+        if options.json {
+            struct Output: Encodable { let diskTotal, diskAvailable: Int64; let memoryTotal, memoryUsed: UInt64; let processes: [ProcessRow] }
+            try printJSON(Output(diskTotal: disk.total, diskAvailable: disk.available, memoryTotal: memory.total,
+                                 memoryUsed: memory.used, processes: Array(processes.prefix(10))))
+        } else {
+            print("Disque   \(format(disk.available)) libres sur \(format(disk.total))")
+            print("Mémoire  \(formatMemory(Int64(memory.used))) sur \(formatMemory(Int64(memory.total)))")
+            for row in processes.prefix(10) { print("\(column(formatMemory(row.memory)))  \(safe(row.name))") }
+        }
+
+    case .nettoyer:
+        return try remove(JunkScanner(pathGuard: pathGuard, running: SystemProbe.runningApps()).scan(), options, engine)
+    case .gros:
+        return try remove(LargeFileScanner(pathGuard: pathGuard, minimumSize: (options.minimumMB ?? 100) * 1_000_000,
+                                           isCloudItem: Engine.isCloudItem).scan(), options, engine)
+    case .doublons:
+        let groups = DuplicateScanner(pathGuard: pathGuard, minimumSize: (options.minimumMB ?? 1) * 1_000_000,
+                                      isCloudItem: Engine.isCloudItem).scan()
+        return try remove(groups.flatMap(\.items), options, engine, groups: groups)
+    case .traces:
+        return try remove(PrivacyScanner(pathGuard: pathGuard, running: SystemProbe.runningApps()).scan(), options, engine)
+
+    case .applis:
+        let apps = AppScanner(pathGuard: pathGuard).installedApps()
+        if options.json {
+            struct Output: Encodable { let name, bundleID, path: String; let version: String? }
+            try printJSON(apps.map { Output(name: $0.name, bundleID: $0.bundleID, path: $0.path, version: $0.version) })
+        } else {
+            for app in apps { print("\(safe(app.name))  \(app.version ?? "?")  \(app.bundleID)") }
+        }
+
+    case .desinstaller:
+        let scanner = AppScanner(pathGuard: pathGuard)
+        let apps = scanner.installedApps(), wanted = options.arguments[0].lowercased()
+        let matches = apps.filter { $0.name.lowercased() == wanted || $0.bundleID.lowercased() == wanted || $0.path.lowercased() == wanted }
+        guard let app = matches.first else { throw UsageError("Appli introuvable : \(options.arguments[0])") }
+        guard matches.count == 1 else {
+            throw UsageError("Plusieurs applis correspondent, donnez le chemin :\n" + matches.map(\.path).joined(separator: "\n"))
+        }
+        let plan = scanner.plan(for: app, installed: apps)
+        if !options.json {
+            if app.hasSystemComponents { print("Cette appli installe des composants système : préférez le désinstalleur de l'éditeur s'il existe.") }
+            for path in plan.systemLeftovers { print("Laissé en place, droits administrateur requis : \(safe(path))") }
+        }
+        return try remove([plan.bundle] + plan.leftovers, options, engine)
+
+    case .maj:
+        let result = await UpdateChecker.check(AppScanner(pathGuard: pathGuard).installedApps())
+        if options.json { try printJSON(result.updates) } else {
+            for row in result.updates { print("\(safe(row.name))  \(row.current) vers \(row.latest)") }
+            print("\(counted(result.updates.count, "mise à jour", "mises à jour")), \(counted(result.unknown, "appli non vérifiable", "applis non vérifiables")).")
+        }
+
+    case .carte:
+        var folder = options.arguments.first ?? engine.home
+        if !folder.hasPrefix("/") { folder = FileManager.default.currentDirectoryPath + "/" + folder }
+        while folder.count > 1, folder.hasSuffix("/") { folder.removeLast() }
+        guard FileIdentity.read(folder)?.kind == .directory else { throw UsageError("Dossier introuvable : \(folder)") }
+        let skipped: Set<String> = [engine.home + "/Library/Mobile Documents", engine.home + "/Library/CloudStorage"]
+        let walker = DiskWalker()
+        let rows = walker.children(of: folder)
+            .filter { !skipped.contains($0.path) && $0.identity.kind != .symlink }
+            .map { ItemOutput(path: $0.path, size: walker.allocatedSize(of: $0.path, skipping: skipped), chosen: false, note: nil) }
+            .sorted { $0.size > $1.size }
+        if options.json { try printJSON(rows) } else {
+            for row in rows where row.size > 0 { print("\(column(format(row.size)))  \(safe(row.path))") }
+        }
+
+    case .demarrage:
+        let agents = SystemProbe.launchAgents(home: engine.home)
+        guard let action = options.arguments.first else {
+            if options.json { try printJSON(agents) } else {
+                for agent in agents { print("\(agent.disabled ? "arrêté" : "actif ")  \(safe(agent.label))\(agent.locked.map { "  (\($0))" } ?? "")") }
+            }
+            return 0
+        }
+        guard ["activer", "desactiver"].contains(action), options.arguments.count == 2 else {
+            throw UsageError("Utilisation : plumeau demarrage activer|desactiver IDENTIFIANT")
+        }
+        let matches = agents.filter { $0.label == options.arguments[1] }
+        guard matches.count == 1 else { throw UsageError("Identifiant introuvable ou ambigu : \(options.arguments[1])") }
+        if let error = SystemProbe.setAgent(matches[0], enabled: action == "activer") { fail(error, code: 1) }
+        print(action == "activer" ? "Activé." : "Désactivé.")
+
+    case .entretien:
+        guard let name = options.arguments.first else {
+            for task in Maintenance.allCases { print("\(task.rawValue) : \(task.title). \(task.detail)") }
+            return 0
+        }
+        guard let task = Maintenance(rawValue: name) else { throw UsageError("Tâche inconnue : \(name)") }
+        if let error = task.run() { fail(error, code: 1) }
+        print(task.done)
+
+    case .securite:
+        let checks = SystemProbe.securityChecks()
+        if options.json { try printJSON(checks) } else {
+            for check in checks { print("\(check.state == .good ? "ok " : check.state == .warning ? "!! " : "?  ") \(check.title) : \(check.detail)") }
+        }
+        return checks.contains { $0.state == .warning } ? 1 : 0
+
+    case .historique:
+        let entries = engine.journal.entries()
+        if options.json { try printJSON(entries) } else {
+            for entry in entries {
+                print("\(entry.id.uuidString.prefix(8))  \(entry.date.formatted(date: .numeric, time: .shortened))  \(entry.state.label)  \(safe(entry.originalPath))")
+            }
+        }
+
+    case .restaurer:
+        let prefix = options.arguments[0].uppercased()
+        let matches = engine.journal.entries().filter { $0.id.uuidString.hasPrefix(prefix) }
+        guard prefix.count >= 8, matches.count == 1, let entry = matches.first else {
+            throw UsageError("Numéro introuvable. Voir : plumeau historique")
+        }
+        try engine.cleaner.restore(entry)
+        print("Remis en place : \(safe(entry.originalPath))")
+    }
+    return 0
+}
+
+do {
+    let options = try CommandOptions.parse(Array(CommandLine.arguments.dropFirst()),
+                                           currentDirectory: FileManager.default.currentDirectoryPath)
+    exit(try await run(options))
+} catch let error as UsageError {
+    fail(error.text, code: 2)
+} catch {
+    fail(error.localizedDescription, code: 1)
+}

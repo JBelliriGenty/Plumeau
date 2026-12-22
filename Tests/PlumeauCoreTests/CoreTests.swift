@@ -1,0 +1,342 @@
+import XCTest
+@testable import PlumeauCore
+
+struct FolderTrash: Trashing {
+    let folder: String
+    func trash(_ path: String) throws -> String {
+        let target = folder + "/" + UUID().uuidString + "-" + (path as NSString).lastPathComponent
+        try FileManager.default.moveItem(atPath: path, toPath: target)
+        return target
+    }
+}
+
+final class CoreTests: XCTestCase {
+    var base = "", home = "", apps = "", system = ""
+    var pathGuard: PathGuard { PathGuard(home: home, applicationRoots: [apps]) }
+
+    override func setUpWithError() throws {
+        base = realPath(FileManager.default.temporaryDirectory.path)! + "/plumeau-" + UUID().uuidString
+        home = base + "/home"; apps = base + "/Applications"; system = base + "/Library"
+        for folder in [home + "/Library/Caches", home + "/Library/Logs", home + "/Documents", home + "/.Trash", apps, system] {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        }
+    }
+
+    override func tearDownWithError() throws { try FileManager.default.removeItem(atPath: base) }
+
+    @discardableResult
+    func file(_ path: String, bytes: Int = 5000, age: TimeInterval = 0) throws -> String {
+        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: bytes).write(to: URL(fileURLWithPath: path))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: path)
+        return path
+    }
+
+    func folder(_ path: String, age: TimeInterval = 0) throws {
+        try file(path + "/data")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: path)
+    }
+
+    func app(_ name: String, _ id: String) throws {
+        let contents = apps + "/\(name).app/Contents"
+        try FileManager.default.createDirectory(atPath: contents, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": id], format: .xml, options: 0)
+            .write(to: URL(fileURLWithPath: contents + "/Info.plist"))
+    }
+
+    func assertRefused(_ path: String, _ purpose: Purpose, _ error: GuardError? = nil, line: UInt = #line) {
+        XCTAssertThrowsError(try pathGuard.check(path, purpose: purpose), path, line: line) {
+            if let error { XCTAssertEqual($0 as? GuardError, error, path, line: line) }
+        }
+    }
+
+    func cleaner(_ running: RunningApps = RunningApps()) throws -> (Cleaner, Journal) {
+        let journal = Journal(url: URL(fileURLWithPath: base + "/journal.jsonl"))
+        return (Cleaner(pathGuard: pathGuard, journal: journal, trasher: FolderTrash(folder: home + "/.Trash"),
+                        running: { running }), journal)
+    }
+
+    // MARK: Garde
+
+    func testRefusesRootsAndMalformedPaths() throws {
+        for path in ["", "/", "relatif", home, home + "/Library", home + "/Library/Caches",
+                     home + "/Library/Caches/", home + "/Library/Caches/..", home + "/Library/Caches/../Mail",
+                     home + "/Library/Caches//x", "/etc/passwd", "/System/Library"] {
+            for purpose in [Purpose.cache, .log, .developer, .appBundle, .leftover, .userFile] {
+                assertRefused(path, purpose)
+            }
+        }
+    }
+
+    func testRefusesProtectedAndAppleItems() throws {
+        try file(home + "/.ssh/id_ed25519"); try file(home + "/Library/Keychains/login.db")
+        try folder(home + "/Library/Caches/com.apple.Safari")
+        try folder(home + "/Library/Application Support/AddressBook")
+        assertRefused(home + "/.ssh/id_ed25519", .userFile)
+        assertRefused(home + "/Library/Keychains/login.db", .userFile)
+        assertRefused(home + "/Library/Caches/com.apple.Safari", .cache, .protectedPath)
+        assertRefused(home + "/Library/Application Support/AddressBook", .leftover, .protectedPath)
+        assertRefused(home + "/Library/Application Support/addressbook", .leftover, .protectedPath)
+    }
+
+    func testRefusesSymlinks() throws {
+        try file(home + "/Documents/vrai/precieux")
+        try FileManager.default.createSymbolicLink(atPath: home + "/Library/Caches/lien", withDestinationPath: home + "/Documents/vrai")
+        assertRefused(home + "/Library/Caches/lien", .cache, .symbolicLink)
+        try FileManager.default.createSymbolicLink(atPath: home + "/Library/Logs/lien", withDestinationPath: home + "/Documents/vrai")
+        assertRefused(home + "/Library/Logs/lien/precieux", .log, .symbolicLink)
+        // Le dossier Caches lui-même remplacé par un lien.
+        try FileManager.default.removeItem(atPath: home + "/Library/Caches")
+        try FileManager.default.createSymbolicLink(atPath: home + "/Library/Caches", withDestinationPath: home + "/Documents")
+        assertRefused(home + "/Library/Caches/vrai", .cache, .symbolicLink)
+    }
+
+    func testUserFilesInsidePackagesAreRefused() throws {
+        assertRefused(try file(home + "/Pictures/Photos.photoslibrary/originals/a.heic"), .userFile, .protectedPath)
+        XCTAssertNoThrow(try pathGuard.check(try file(home + "/Documents/film.mov"), purpose: .userFile))
+    }
+
+    // MARK: Analyse
+
+    func testJunkPreselection() throws {
+        try folder(home + "/Library/Caches/com.vieux.app", age: 5 * 86_400)
+        try folder(home + "/Library/Caches/com.recent.app")
+        try folder(home + "/Library/Caches/com.ouvert.app", age: 5 * 86_400)
+        try file(home + "/Library/Logs/vieux.log", age: 30 * 86_400)
+        try file(home + "/Library/Logs/recent.log")
+        try folder(home + "/Library/Developer/Xcode/DerivedData/Projet", age: 90 * 86_400)
+        let items = JunkScanner(pathGuard: pathGuard, running: RunningApps(bundleIDs: ["com.ouvert.app"])).scan()
+        XCTAssertEqual(Set(items.filter(\.preselected).map(\.name)), ["com.vieux.app", "vieux.log"])
+        XCTAssertFalse(items.contains { $0.name == "recent.log" })
+        XCTAssertTrue(items.contains { $0.name == "Projet" })
+    }
+
+    func testLargeFilesNeverPreselectedAndSkipLibrary() throws {
+        try file(home + "/Documents/gros.bin", bytes: 200_000)
+        try file(home + "/Documents/petit.bin", bytes: 10)
+        try file(home + "/Library/Application Support/x/gros.bin", bytes: 200_000)
+        try file(home + "/Pictures/P.photoslibrary/gros.bin", bytes: 200_000)
+        try file(home + "/Documents/nuage.bin", bytes: 200_000)
+        let items = LargeFileScanner(pathGuard: pathGuard, minimumSize: 100_000, isCloudItem: { $0.hasSuffix("nuage.bin") }).scan()
+        XCTAssertEqual(items.map(\.name), ["gros.bin"])
+        XCTAssertFalse(items[0].preselected)
+    }
+
+    func testUninstallPlanKeepsOtherAppsData() throws {
+        try app("Foo", "com.acme.foo"); try app("Foo Pro", "com.acme.foo.pro"); try app("Mail", "com.apple.mail")
+        for name in ["com.acme.foo", "com.acme.foo.helper", "com.acme.foo.pro", "com.acme.foobar", "Foo", "Acme"] {
+            try folder(home + "/Library/Application Support/" + name)
+        }
+        try folder(home + "/Library/Group Containers/TEAM.com.acme.foo")
+        try file(home + "/Library/Preferences/com.acme.foo.plist")
+        try file(system + "/LaunchDaemons/com.acme.foo.plist")
+        let scanner = AppScanner(pathGuard: pathGuard, systemLibrary: system)
+        let installed = scanner.installedApps()
+        XCTAssertEqual(installed.map(\.name), ["Foo", "Foo Pro"])
+        let plan = scanner.plan(for: installed[0], installed: installed)
+        XCTAssertEqual(Set(plan.leftovers.filter(\.preselected).map(\.name)),
+                       ["Application Support/com.acme.foo", "Preferences/com.acme.foo.plist"])
+        XCTAssertEqual(Set(plan.leftovers.filter { !$0.preselected }.map(\.name)),
+                       ["Application Support/com.acme.foo.helper", "Application Support/Foo", "Group Containers/TEAM.com.acme.foo"])
+        XCTAssertEqual(plan.systemLeftovers, [system + "/LaunchDaemons/com.acme.foo.plist"])
+    }
+
+    func testSecondCopyKeepsSharedData() throws {
+        try app("Foo", "com.acme.foo"); try app("Foo 2", "com.acme.foo")
+        try folder(home + "/Library/Application Support/com.acme.foo")
+        let scanner = AppScanner(pathGuard: pathGuard, systemLibrary: system)
+        let installed = scanner.installedApps()
+        XCTAssertTrue(scanner.plan(for: installed[0], installed: installed).leftovers.isEmpty)
+    }
+
+    func testDangerousBundleIDsAreIgnored() throws {
+        try app("Mauvais", "com"); try app("Pire", "com..x"); try app("Slash", "com.a/../b")
+        XCTAssertTrue(AppScanner(pathGuard: pathGuard).installedApps().isEmpty)
+    }
+
+    // MARK: Suppression et restauration
+
+    func testCleanThenRestore() throws {
+        let path = home + "/Library/Caches/com.vieux.app"
+        try folder(path, age: 5 * 86_400)
+        let (cleaner, journal) = try cleaner()
+        let report = cleaner.clean(JunkScanner(pathGuard: pathGuard, running: RunningApps()).scan())
+        XCTAssertEqual(report.trashed.count, 1); XCTAssertTrue(report.failures.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+        try cleaner.restore(journal.entries()[0])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path + "/data"))
+        XCTAssertEqual(journal.entries().map(\.state), [.restored])
+        XCTAssertThrowsError(try cleaner.restore(journal.entries()[0]))
+    }
+
+    func testRestoreNeverOverwrites() throws {
+        let path = home + "/Library/Caches/com.vieux.app"
+        try folder(path, age: 5 * 86_400)
+        let (cleaner, journal) = try cleaner()
+        _ = cleaner.clean(JunkScanner(pathGuard: pathGuard, running: RunningApps()).scan())
+        try file(path + "/nouveau")
+        XCTAssertThrowsError(try cleaner.restore(journal.entries()[0])) { XCTAssertEqual($0 as? RestoreError, .originalExists) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path + "/nouveau"))
+    }
+
+    func testRefusesReplacedOrRunningItems() throws {
+        let path = try file(home + "/Documents/film.mov", bytes: 200_000)
+        let items = LargeFileScanner(pathGuard: pathGuard, minimumSize: 1000).scan()
+        try file(path, bytes: 300_000)
+        XCTAssertEqual(try cleaner().0.clean(items).trashed.count, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+
+        try folder(home + "/Library/Caches/com.jeu.app", age: 5 * 86_400)
+        let junk = JunkScanner(pathGuard: pathGuard, running: RunningApps()).scan()
+        let report = try cleaner(RunningApps(bundleIDs: ["com.jeu.app"])).0.clean(junk)
+        XCTAssertEqual(report.trashed.count, 0); XCTAssertEqual(report.failures.count, 1)
+    }
+
+    func testNoJournalNoDeletion() throws {
+        let path = home + "/Library/Caches/com.vieux.app"
+        try folder(path, age: 5 * 86_400)
+        let (cleaner, _) = try cleaner()
+        // Un dossier à la place du journal : impossible d'y écrire.
+        try FileManager.default.createDirectory(atPath: base + "/journal.jsonl", withIntermediateDirectories: true)
+        XCTAssertEqual(cleaner.clean(JunkScanner(pathGuard: pathGuard, running: RunningApps()).scan()).trashed.count, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+    }
+
+    func testWalkerDoesNotFollowLinks() throws {
+        try file(home + "/gros", bytes: 1_000_000)
+        try folder(home + "/d")
+        try FileManager.default.createSymbolicLink(atPath: home + "/d/lien", withDestinationPath: home + "/gros")
+        XCTAssertLessThan(DiskWalker().allocatedSize(of: home + "/d"), 100_000)
+    }
+
+    // MARK: Doublons
+
+    func duplicates() -> [DuplicateGroup] { DuplicateScanner(pathGuard: pathGuard, minimumSize: 1000).scan() }
+
+    func testDuplicatesCompareFullContent() throws {
+        try file(home + "/Documents/a.bin", bytes: 300_000)
+        try file(home + "/Movies/b.bin", bytes: 300_000)
+        // Même taille et même début, mais un octet différent à la fin.
+        var other = Data(repeating: 1, count: 300_000); other[299_999] = 2
+        try other.write(to: URL(fileURLWithPath: home + "/Movies/c.bin"))
+        // Lien physique : le même fichier, pas une copie.
+        try FileManager.default.linkItem(atPath: home + "/Documents/a.bin", toPath: home + "/Documents/lien.bin")
+        let groups = duplicates()
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0].items.count, 2)
+        XCTAssertTrue(groups[0].items.contains { $0.name == "b.bin" })
+        XCTAssertFalse(groups[0].items.contains { $0.preselected })
+    }
+
+    func testDuplicatesSkipProjects() throws {
+        try file(home + "/Code/projet/.git/HEAD"); try file(home + "/Code/projet/a.bin", bytes: 9000)
+        try file(home + "/Code/autre/node_modules/x/a.bin", bytes: 9000)
+        XCTAssertTrue(duplicates().isEmpty)
+    }
+
+    func testNeverRemovesLastCopy() throws {
+        let a = try file(home + "/Documents/a.bin", bytes: 9000), b = try file(home + "/Movies/b.bin", bytes: 9000)
+        let groups = duplicates()
+        XCTAssertEqual(try cleaner().0.cleanDuplicates(groups, selected: [a, b]).trashed.count, 0)
+        // La copie conservée a changé depuis l'analyse.
+        try Data(repeating: 7, count: 9000).write(to: URL(fileURLWithPath: a))
+        XCTAssertEqual(try cleaner().0.cleanDuplicates(groups, selected: [b]).trashed.count, 0)
+        XCTAssertEqual(try cleaner().0.cleanDuplicates(duplicates(), selected: [b]).trashed.count, 0)
+        try file(a, bytes: 9000)
+        XCTAssertEqual(try cleaner().0.cleanDuplicates(duplicates(), selected: [b]).trashed.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: a))
+    }
+
+    // MARK: Traces de navigation
+
+    func testPrivacyOnlyListsKnownTraces() throws {
+        let chrome = home + "/Library/Application Support/Google/Chrome", firefox = home + "/Library/Application Support/Firefox/Profiles/x.default"
+        for name in ["History", "Bookmarks", "Login Data", "Network/Cookies"] { try file(chrome + "/Default/" + name) }
+        try file(chrome + "/Local State"); try file(chrome + "/Autre/History")
+        for name in ["places.sqlite", "logins.json", "cookies.sqlite"] { try file(firefox + "/" + name) }
+        let scanner = PrivacyScanner(pathGuard: pathGuard, running: RunningApps())
+        XCTAssertEqual(Set(scanner.scan().map { ($0.path as NSString).lastPathComponent }), ["History", "Cookies", "cookies.sqlite"])
+        XCTAssertFalse(scanner.scan().contains { $0.preselected })
+        for name in ["Bookmarks", "Login Data"] { assertRefused(chrome + "/Default/" + name, .privacy, .protectedPath) }
+        assertRefused(firefox + "/places.sqlite", .privacy, .protectedPath)
+        // Un journal SQLite non vide signale une base encore active.
+        try file(firefox + "/cookies.sqlite-wal")
+        XCTAssertFalse(scanner.scan().contains { $0.path.hasSuffix("cookies.sqlite") })
+    }
+
+    func testPrivacyRefusedWhileBrowserRuns() throws {
+        try file(home + "/Library/Application Support/Google/Chrome/Default/History")
+        let items = PrivacyScanner(pathGuard: pathGuard, running: RunningApps()).scan()
+        XCTAssertEqual(try cleaner(RunningApps(bundleIDs: ["com.google.Chrome"])).0.clean(items).trashed.count, 0)
+    }
+
+    // MARK: Mises à jour
+
+    func testVersionComparison() {
+        XCTAssertTrue(Version.isNewer("1.10", than: "1.9"))
+        XCTAssertTrue(Version.isNewer("2.0.1", than: "2.0"))
+        XCTAssertFalse(Version.isNewer("2.0", than: "2.0.0"))
+        XCTAssertFalse(Version.isNewer("1.9", than: "1.10"))
+        XCTAssertTrue(Version.isNewer("2.0", than: "2.0b3"))
+        XCTAssertFalse(Version.isNewer("2.0b3", than: "2.0"))
+    }
+
+    func testAppcastIgnoresBetasAndUnsupportedSystems() {
+        let xml = """
+        <?xml version="1.0"?><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>
+        <item><sparkle:version>120</sparkle:version><sparkle:shortVersionString>1.2</sparkle:shortVersionString><enclosure url="x"/></item>
+        <item><enclosure url="x" sparkle:version="110" sparkle:shortVersionString="1.1"/></item>
+        <item><sparkle:channel>beta</sparkle:channel><sparkle:version>200</sparkle:version></item>
+        <item><sparkle:version>300</sparkle:version><sparkle:minimumSystemVersion>99.0</sparkle:minimumSystemVersion></item>
+        </channel></rss>
+        """
+        let release = Appcast.latest(in: Data(xml.utf8), system: "15.0")
+        XCTAssertEqual(release, AppRelease(build: "120", version: "1.2"))
+        XCTAssertNil(Appcast.latest(in: Data("<html>".utf8), system: "15.0"))
+    }
+
+    // MARK: Commande
+
+    func testCommandNeverAppliesByDefault() throws {
+        let options = try CommandOptions.parse(["nettoyer"], currentDirectory: "/tmp")
+        XCTAssertFalse(options.apply); XCTAssertFalse(options.all)
+        XCTAssertEqual(try CommandOptions.parse([], currentDirectory: "/").command, .aide)
+        XCTAssertEqual(try CommandOptions.parse(["nettoyer", "--appliquer", "--help"], currentDirectory: "/").command, .aide)
+    }
+
+    func testCommandRejectsAmbiguousInput() {
+        for raw in [["effacer"], ["nettoyer", "--aplliquer"], ["nettoyer", "x"], ["gros", "--tout"], ["traces", "--tout"],
+                    ["gros", "--min", "0"], ["gros", "--min"], ["etat", "--appliquer"], ["desinstaller"],
+                    ["nettoyer", "--tout", "--seulement", "/a"], ["gros", "--seulement", "--appliquer"]] {
+            XCTAssertThrowsError(try CommandOptions.parse(raw, currentDirectory: "/"), raw.joined(separator: " "))
+        }
+    }
+
+    func testCommandSelection() throws {
+        try file(home + "/Documents/a.mov", bytes: 9000); try file(home + "/Documents/b.mov", bytes: 9000)
+        let items = LargeFileScanner(pathGuard: pathGuard, minimumSize: 1000).scan()
+        XCTAssertTrue(try CommandOptions.parse(["gros", "--appliquer"], currentDirectory: "/").choose(from: items).isEmpty)
+        let one = try CommandOptions.parse(["gros", "--seulement", "a.mov"], currentDirectory: home + "/Documents")
+        XCTAssertEqual(try one.choose(from: items).map(\.name), ["a.mov"])
+        let bad = try CommandOptions.parse(["gros", "--seulement", "a.mov", "--seulement", "non"], currentDirectory: home + "/Documents")
+        XCTAssertThrowsError(try bad.choose(from: items))
+    }
+
+    func testUnrecognizedCachesAreNeverPreselected() throws {
+        for name in ["GeoServices", "PassKit", "geoservices", "Inconnu", "com.vieux.app", "Homebrew"] {
+            try folder(home + "/Library/Caches/" + name, age: 30 * 86_400)
+        }
+        let items = JunkScanner(pathGuard: pathGuard, running: RunningApps()).scan()
+        XCTAssertEqual(Set(items.map(\.name)), ["Inconnu", "com.vieux.app", "Homebrew"])
+        XCTAssertEqual(Set(items.filter(\.preselected).map(\.name)), ["com.vieux.app", "Homebrew"])
+    }
+
+    func testJournalIsCreatedOnFirstUse() throws {
+        let (cleaner, journal) = try cleaner()
+        XCTAssertTrue(journal.entries().isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: base + "/journal.jsonl"))
+        try file(home + "/Library/Application Support/Google/Chrome/Default/History")
+        _ = cleaner.clean(PrivacyScanner(pathGuard: pathGuard, running: RunningApps()).scan())
+        XCTAssertEqual(journal.entries().map(\.title), ["Chrome : History"])
+    }
+}

@@ -1,0 +1,53 @@
+# Plumeau
+
+A free cleanup app for macOS 14 and later, with a window and a terminal command.
+The interface is in French. *Plumeau* means feather duster.
+
+- **Nettoyage**: app caches, logs older than a week, developer build files
+- **Gros fichiers**, **Doublons**: large files, and files with identical content, compared byte by byte
+- **Traces de navigation**: history and cookies of Chrome, Edge, Brave, Vivaldi, Arc and Firefox
+- **Applis**, **Mises à jour**: uninstall an app with its leftovers, look for new versions
+- **Carte du disque**, **Optimisation**, **Sécurité**: disk usage, launch agents, state of the Mac's protections
+
+Plumeau is not an antivirus. It shows whether FileVault, SIP, Gatekeeper, the firewall
+and a [Wazuh](https://wazuh.com) agent are on.
+
+> Early version, tested on few Macs. Keep a backup, and read the list before you confirm.
+
+## What it does with your files
+
+- Plumeau deletes nothing. Everything goes to the Trash, which you empty yourself in the Finder.
+- The history screen puts an item back, as long as the Trash has not been emptied.
+- One guard, `PathGuard`, refuses whatever is not explicitly allowed: symbolic links, Apple's own items,
+  keychains, Mail, Photos, iCloud, OneDrive, `.ssh`, other volumes, other users' files.
+- Each item is checked again right before it moves. If it was replaced, or if its app is open, it stays.
+- Every operation is written to `~/Library/Application Support/Plumeau/journal.jsonl` first. No journal, no removal.
+- It never asks for administrator rights.
+- It uses the network only when you look for app updates: Apple's App Store lookup gets the identifiers of your
+  App Store apps, and each other app's own update feed is read.
+
+## Terminal
+
+The command is in `Plumeau.app/Contents/Helpers/plumeau`. The Sécurité screen gives the line that installs it.
+
+    plumeau aide                    # every command
+    plumeau nettoyer                # shows what would go, moves nothing
+    plumeau nettoyer --appliquer    # moves it to the Trash
+    plumeau historique
+    plumeau restaurer NUMERO
+
+Exit codes: 0 success, 1 partial failure or security warning, 2 wrong usage.
+
+## Build
+
+The Command Line Tools are enough, Xcode is not needed.
+
+    scripts/build-app.sh    # dist/Plumeau.app, universal, signed locally
+    scripts/essai-mac.sh    # full cycle and screenshots on a fake home folder
+    swift test              # engine tests; needs Xcode, or the `swift` Docker image on Linux
+
+The app is not notarized by Apple, so build it yourself rather than running someone else's copy.
+
+## License
+
+[MIT](LICENSE)

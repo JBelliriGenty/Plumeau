@@ -1,0 +1,119 @@
+import AppKit
+import PlumeauSystem
+import SwiftUI
+
+@main
+struct PlumeauApp: App {
+    @StateObject private var model = AppModel()
+
+    var body: some Scene {
+        Window("Plumeau", id: "main") {
+            RootView()
+                .environmentObject(model)
+                .frame(minWidth: 900, minHeight: 580)
+                #if DEBUG
+                .task { await Snapshots.runIfAsked(model) }
+                #endif
+        }
+        .defaultSize(width: 1080, height: 700)
+
+        MenuBarExtra {
+            MenuGauges(gauges: model.gauges)
+            Divider()
+            OpenWindowButton()
+            Button("Quitter Plumeau") { NSApp.terminate(nil) }
+        } label: { Image(systemName: "wind") }
+    }
+}
+
+struct MenuGauges: View {
+    @ObservedObject var gauges: Gauges
+    var body: some View {
+        Text("Disque : \(format(gauges.disk.available)) libres")
+        Text("Mémoire : \(gauges.memory.fraction.formatted(.percent.precision(.fractionLength(0))))")
+        Text("Processeur : \(gauges.cpu.formatted(.percent.precision(.fractionLength(0))))")
+    }
+}
+
+struct OpenWindowButton: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button("Ouvrir Plumeau") {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+}
+
+#if DEBUG
+/// Essais seulement : parcourt les écrans et enregistre une image de chacun.
+@MainActor
+enum Snapshots {
+    static func runIfAsked(_ model: AppModel) async {
+        let environment = ProcessInfo.processInfo.environment
+        guard let folder = environment["PLUMEAU_SNAPSHOTS"], environment["PLUMEAU_HOME"] != nil else { return }
+        try? await Task.sleep(for: .seconds(3))
+        for section in Section.allCases {
+            model.section = section
+            switch section {
+            case .junk: await model.scanJunk()
+            case .large: await model.scanLarge()
+            case .duplicates:
+                await model.scanDuplicates()
+                model.selectCopies()
+            case .privacy: await model.scanPrivacy()
+            case .apps:
+                await model.loadApps()
+                if let app = model.apps.first { await model.choose(app) }
+            default: break
+            }
+            try? await Task.sleep(for: .seconds(2.5))
+            save(section.rawValue, folder)
+        }
+        // Un cycle complet sur le faux dossier personnel : nettoyer, puis tout remettre en place.
+        await model.clean(model.junk, in: .junk)
+        print("NETTOYAGE", model.message ?? "")
+        await model.clean(model.duplicates.flatMap(\.items), in: .duplicates)
+        print("DOUBLONS", model.message ?? "")
+        model.selection.formUnion(model.privacy.map(\.path))
+        await model.clean(model.privacy, in: .privacy)
+        print("TRACES", model.message ?? "")
+        model.selection.formUnion(model.large.map(\.path))
+        await model.clean(model.large, in: .large)
+        print("GROS FICHIERS", model.message ?? "")
+        if let plan = model.plan {
+            await model.clean([plan.bundle] + plan.leftovers, in: .apps)
+            print("DÉSINSTALLATION", model.message ?? "")
+        }
+        model.message = nil
+        await model.open(.history)
+        try? await Task.sleep(for: .seconds(2))
+        save("history-apres", folder)
+        for entry in model.history where entry.state == .trashed {
+            model.restore(entry)
+            print("RESTAURATION", model.message ?? "")
+        }
+        model.message = nil
+        // Consommation au repos, fenêtre ouverte sur l'aperçu.
+        model.section = .overview
+        try? await Task.sleep(for: .seconds(5))
+        let before = cpuTime()
+        try? await Task.sleep(for: .seconds(20))
+        print("REPOS \(((cpuTime() - before) / 20 * 100).formatted(.number.precision(.fractionLength(1)))) % d'un cœur")
+        NSApp.terminate(nil)
+    }
+
+    private static func cpuTime() -> Double {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
+    }
+
+    private static func save(_ name: String, _ folder: String) {
+        guard let view = NSApp.windows.first(where: { $0.title.isEmpty == false && $0.contentView != nil && $0.isVisible })?.contentView,
+              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { print("CAPTURE ABSENTE", name); return }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(name).png"))
+    }
+}
+#endif

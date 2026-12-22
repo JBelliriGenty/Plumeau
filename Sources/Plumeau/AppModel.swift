@@ -1,0 +1,325 @@
+import AppKit
+import PlumeauCore
+import PlumeauSystem
+import SwiftUI
+
+enum Section: String, CaseIterable, Identifiable {
+    case overview, junk, large, duplicates, privacy, apps, updates, map, startup, security, history
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .overview: return "Aperçu"
+        case .junk: return "Nettoyage"
+        case .apps: return "Applis"
+        case .large: return "Gros fichiers"
+        case .duplicates: return "Doublons"
+        case .privacy: return "Traces de navigation"
+        case .updates: return "Mises à jour"
+        case .map: return "Carte du disque"
+        case .startup: return "Optimisation"
+        case .security: return "Sécurité"
+        case .history: return "Historique"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .overview: return "gauge.with.needle"
+        case .junk: return "wind"
+        case .apps: return "square.grid.2x2"
+        case .large: return "doc.viewfinder"
+        case .duplicates: return "doc.on.doc"
+        case .privacy: return "hand.raised"
+        case .updates: return "arrow.down.circle"
+        case .map: return "chart.bar.xaxis"
+        case .startup: return "bolt"
+        case .security: return "lock.shield"
+        case .history: return "clock.arrow.circlepath"
+        }
+    }
+}
+
+extension Section {
+    static let groups: [(String?, [Section])] = [
+        (nil, [.overview]),
+        ("Faire de la place", [.junk, .large, .duplicates, .privacy]),
+        ("Applis", [.apps, .updates]),
+        ("Ce Mac", [.map, .startup, .security]),
+        (nil, [.history]),
+    ]
+}
+
+/// Jauges à part : leur rafraîchissement ne doit pas redessiner toute l'appli.
+@MainActor
+final class Gauges: ObservableObject {
+    @Published private(set) var cpu = 0.0
+    @Published private(set) var memory = MemoryState()
+    @Published private(set) var disk = DiskState()
+    private var lastTicks: CPUTicks?
+    private var count = 0
+    private var timer: Timer?
+
+    init() {
+        refresh()
+        let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in Task { @MainActor in self?.refresh() } }
+        timer.tolerance = 1
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func refresh() {
+        if let ticks = SystemProbe.cpuTicks() {
+            if let last = lastTicks, ticks.total > last.total, ticks.busy >= last.busy {
+                cpu = Double(ticks.busy - last.busy) / Double(ticks.total - last.total)
+            }
+            lastTicks = ticks
+        }
+        memory = SystemProbe.memory()
+        // L'espace libre est long à calculer et change peu : une fois par minute.
+        if count % 12 == 0 { disk = SystemProbe.disk() }
+        count += 1
+    }
+
+    func refreshDisk() { disk = SystemProbe.disk() }
+}
+
+struct MapRow: Identifiable, Sendable {
+    var id: String { path }
+    let path: String
+    let name: String
+    let size: Int64
+    let isFolder: Bool
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    let home: String
+    let pathGuard: PathGuard
+    private let journal: Journal
+    private let cleaner: Cleaner
+
+    @Published var section: Section? = .overview
+    @Published var message: String?
+
+    let gauges = Gauges()
+    @Published var processes: [ProcessRow] = []
+
+    @Published var junk: [CleanItem] = []
+    @Published var junkScanned = false
+    @Published var large: [CleanItem] = []
+    @Published var largeScanned = false
+    @Published var duplicates: [DuplicateGroup] = []
+    @Published var duplicatesScanned = false
+    @Published var privacy: [CleanItem] = []
+    @Published var privacyScanned = false
+    @Published var updates: [UpdateRow] = []
+    @Published var updatesChecked = false
+    @Published var updatesUnknown = 0
+    @Published var snapshots: [String] = []
+    @Published var apps: [InstalledApp] = []
+    @Published var plan: UninstallPlan?
+    @Published var selection: Set<String> = []
+    @Published var busy: Set<Section> = []
+
+    @Published var mapPath: String
+    @Published var mapRows: [MapRow] = []
+    private var mapTask: Task<Void, Never>?
+
+    @Published var agents: [AgentRow] = []
+    @Published var checks: [SecurityCheck] = []
+    @Published var history: [JournalEntry] = []
+
+    init() {
+        let engine = Engine()
+        home = engine.home
+        mapPath = engine.home
+        pathGuard = engine.pathGuard
+        journal = engine.journal
+        cleaner = engine.cleaner
+    }
+
+    func open(_ section: Section) async {
+        switch section {
+        case .overview, .startup:
+            let home = home
+            async let processes = Task.detached { SystemProbe.processes() }.value
+            async let agents = Task.detached { SystemProbe.launchAgents(home: home) }.value
+            self.processes = await processes
+            self.agents = await agents
+            if section == .startup { snapshots = await Task.detached { Maintenance.localSnapshots() }.value }
+        case .apps: if apps.isEmpty { await loadApps() }
+        case .map: if mapRows.isEmpty { loadMap(home) }
+        case .security: checks = await Task.detached { SystemProbe.securityChecks() }.value
+        case .history: history = journal.entries()
+        case .junk, .large, .duplicates, .privacy, .updates: break
+        }
+    }
+
+    // MARK: Analyses
+
+    func scanJunk() async {
+        busy.insert(.junk); defer { busy.remove(.junk) }
+        let scanner = JunkScanner(pathGuard: pathGuard, running: SystemProbe.runningApps())
+        let items = await Task.detached { scanner.scan() }.value
+        replaceSelection(old: junk, new: items)
+        junk = items
+        junkScanned = true
+    }
+
+    func scanLarge() async {
+        busy.insert(.large); defer { busy.remove(.large) }
+        let scanner = LargeFileScanner(pathGuard: pathGuard, isCloudItem: Engine.isCloudItem)
+        let items = await Task.detached { scanner.scan() }.value
+        replaceSelection(old: large, new: items)
+        large = items
+        largeScanned = true
+    }
+
+    func scanDuplicates() async {
+        busy.insert(.duplicates); defer { busy.remove(.duplicates) }
+        let scanner = DuplicateScanner(pathGuard: pathGuard, isCloudItem: Engine.isCloudItem)
+        let groups = await Task.detached { scanner.scan() }.value
+        replaceSelection(old: duplicates.flatMap(\.items), new: groups.flatMap(\.items))
+        duplicates = groups
+        duplicatesScanned = true
+    }
+
+    /// Garde le plus ancien exemplaire de chaque groupe.
+    func selectCopies() {
+        for group in duplicates {
+            selection.remove(group.items[0].path)
+            selection.formUnion(group.items.dropFirst().map(\.path))
+        }
+    }
+
+    func scanPrivacy() async {
+        busy.insert(.privacy); defer { busy.remove(.privacy) }
+        let pathGuard = pathGuard
+        let items = await Task.detached {
+            PrivacyScanner(pathGuard: pathGuard, running: SystemProbe.runningApps()).scan()
+        }.value
+        replaceSelection(old: privacy, new: items)
+        privacy = items
+        privacyScanned = true
+    }
+
+    func checkUpdates() async {
+        busy.insert(.updates); defer { busy.remove(.updates) }
+        if apps.isEmpty { await loadApps() }
+        let result = await UpdateChecker.check(apps)
+        updates = result.updates
+        updatesUnknown = result.unknown
+        updatesChecked = true
+    }
+
+    func perform(_ task: Maintenance) async {
+        let error = await Task.detached { task.run() }.value
+        message = error ?? task.done
+    }
+
+    func loadApps() async {
+        busy.insert(.apps); defer { busy.remove(.apps) }
+        let scanner = AppScanner(pathGuard: pathGuard)
+        apps = await Task.detached { scanner.installedApps() }.value
+    }
+
+    func choose(_ app: InstalledApp) async {
+        busy.insert(.apps); defer { busy.remove(.apps) }
+        let scanner = AppScanner(pathGuard: pathGuard)
+        let plan = await Task.detached { scanner.plan(for: app, installed: scanner.installedApps()) }.value
+        replaceSelection(old: self.plan.map { [$0.bundle] + $0.leftovers } ?? [], new: [plan.bundle] + plan.leftovers)
+        self.plan = plan
+    }
+
+    private func replaceSelection(old: [CleanItem], new: [CleanItem]) {
+        selection.subtract(old.map(\.path))
+        selection.formUnion(new.filter(\.preselected).map(\.path))
+    }
+
+    func loadMap(_ path: String) {
+        mapTask?.cancel()
+        mapPath = path
+        mapRows = []
+        busy.insert(.map)
+        let skipped: Set<String> = [home + "/Library/Mobile Documents", home + "/Library/CloudStorage"]
+        mapTask = Task {
+            let work = Task.detached { () -> [MapRow] in
+                let walker = DiskWalker()
+                return walker.children(of: path).compactMap { entry in
+                    guard !Task.isCancelled, !skipped.contains(entry.path), entry.identity.kind != .symlink else { return nil }
+                    return MapRow(path: entry.path, name: entry.name,
+                                  size: walker.allocatedSize(of: entry.path, skipping: skipped),
+                                  isFolder: entry.identity.kind == .directory && !entry.identity.isDataless)
+                }
+                .filter { $0.size > 0 }.sorted { $0.size > $1.size }
+            }
+            let rows = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled else { return }
+            mapRows = rows
+            busy.remove(.map)
+        }
+    }
+
+    // MARK: Actions
+
+    func clean(_ items: [CleanItem], in section: Section) async {
+        let cleaner = cleaner
+        let chosen = items.filter { selection.contains($0.path) }
+        guard !chosen.isEmpty else { return }
+        busy.insert(section)
+        let groups = duplicates, selected = selection
+        let report = await Task.detached {
+            section == .duplicates ? cleaner.cleanDuplicates(groups, selected: selected) : cleaner.clean(chosen)
+        }.value
+        busy.remove(section)
+
+        var lines = ["\(counted(report.trashed.count, "élément mis", "éléments mis")) à la corbeille, \(format(report.bytes))."]
+        if !report.trashed.isEmpty { lines.append("La place sera libérée quand vous viderez la corbeille.") }
+        if !report.failures.isEmpty {
+            lines.append("\(counted(report.failures.count, "élément laissé", "éléments laissés")) en place :")
+            lines += report.failures.prefix(5).map { "• \(($0.path as NSString).lastPathComponent) : \($0.reason)" }
+        }
+        message = lines.joined(separator: "\n")
+
+        switch section {
+        case .junk: await scanJunk()
+        case .large: await scanLarge()
+        case .duplicates: await scanDuplicates()
+        case .privacy: await scanPrivacy()
+        case .apps:
+            if let plan, FileIdentity.read(plan.app.path) != nil { await choose(plan.app) } else { plan = nil }
+            await loadApps()
+        default: break
+        }
+    }
+
+    func restore(_ entry: JournalEntry) {
+        do {
+            try cleaner.restore(entry)
+            message = "« \(entry.title) » est revenu à sa place."
+        } catch { message = error.localizedDescription }
+        history = journal.entries()
+    }
+
+    func toggle(_ agent: AgentRow, enabled: Bool) async {
+        let error = await Task.detached { SystemProbe.setAgent(agent, enabled: enabled) }.value
+        if let error { message = error }
+        await open(.startup)
+    }
+
+    func reveal(_ path: String) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
+    /// Le Finder garde la main sur la seule étape définitive, avec sa propre confirmation.
+    func openTrash() {
+        NSWorkspace.shared.open(URL(fileURLWithPath: home + "/.Trash"))
+    }
+
+    func openFullDiskAccess() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
