@@ -15,6 +15,7 @@ plumeau : nettoyage du Mac depuis le terminal
   desinstaller NOM           une appli et ses restes
   maj                        mises à jour disponibles (interroge Internet)
   carte [DOSSIER]            place occupée par dossier (« / » pour tout le disque)
+  sophos [mesurer|vider]     cache de Sophos ; « vider --appliquer » efface pour de bon
   demarrage [activer|desactiver IDENTIFIANT]
   entretien [\(Maintenance.allCases.map(\.rawValue).joined(separator: "|"))]
   securite                   Wazuh, FileVault, SIP, Gatekeeper, pare-feu
@@ -23,7 +24,7 @@ plumeau : nettoyage du Mac depuis le terminal
   version [installer]        version de Plumeau, et installation de la nouvelle
 
 Sans --appliquer, nettoyer, gros, doublons, traces et desinstaller montrent seulement
-ce qui partirait. Avec --appliquer, tout va à la corbeille ; rien n'est effacé.
+ce qui partirait. Avec --appliquer, tout va à la corbeille ; rien n'est effacé, sauf par « sophos vider ».
 
   --appliquer                mettre à la corbeille
   --seulement CHEMIN         ne prendre que ce fichier (option répétable)
@@ -199,6 +200,23 @@ func run(_ options: CommandOptions) async throws -> Int32 {
             let text = counted(map.unreadable.count, "dossier illisible non compté", "dossiers illisibles non comptés")
             FileHandle.standardError.write(Data("\(text).\n".utf8))
         }
+
+    case .sophos:
+        guard SophosCleaner.isPresent else { print("Pas de cache de Sophos sur ce Mac."); break }
+        guard let action = options.arguments.first else {
+            print("Cache de Sophos présent : \(SophosCache.path)\nSa taille demande un mot de passe administrateur : plumeau sophos mesurer")
+            break
+        }
+        let before = try SophosCleaner.measure()
+        print("\(format(before.size))  \(SophosCache.path)")
+        guard action == "vider" else { break }
+        guard options.apply else {
+            print("Rien n'a été effacé. Ce sont des copies de secours contre les rançongiciels : ne les videz pas après une alerte.")
+            print("Pour effacer pour de bon : plumeau sophos vider --appliquer")
+            break
+        }
+        let after = try SophosCleaner.empty(measured: before.size, journal: engine.journal)
+        print(after.complete ? "Cache vidé." : "Cache vidé en partie, il reste \(format(after.size)).")
 
     case .demarrage:
         let agents = SystemProbe.launchAgents(home: engine.home)

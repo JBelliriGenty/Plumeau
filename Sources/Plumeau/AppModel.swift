@@ -117,6 +117,9 @@ final class AppModel: ObservableObject {
 
     @Published var junk: [CleanItem] = []
     @Published var junkScanned = false
+    @Published var sophosPresent = false
+    @Published var sophosSize: Int64?
+    @Published var sophosBusy = false
     @Published var large: [CleanItem] = []
     @Published var largeScanned = false
     @Published var duplicates: [DuplicateGroup] = []
@@ -174,7 +177,8 @@ final class AppModel: ObservableObject {
         case .map: if map.rows.isEmpty, !busy.contains(.map) { loadMap(mapPath) }
         case .security: checks = await Task.detached { SystemProbe.securityChecks() }.value
         case .history: history = journal.entries()
-        case .junk, .large, .duplicates, .privacy, .updates, .activity: break
+        case .junk: sophosPresent = SophosCleaner.isPresent
+        case .large, .duplicates, .privacy, .updates, .activity: break
         }
     }
 
@@ -224,6 +228,29 @@ final class AppModel: ObservableObject {
         replaceSelection(old: junk, new: items)
         junk = items
         junkScanned = true
+    }
+
+    func measureSophos() async {
+        guard !sophosBusy else { return }
+        sophosBusy = true; defer { sophosBusy = false }
+        do { sophosSize = try await Task.detached { try SophosCleaner.measure() }.value.size }
+        catch SophosCache.Problem.cancelled {}
+        catch { message = error.localizedDescription }
+    }
+
+    func emptySophos() async {
+        guard !sophosBusy, let before = sophosSize else { return }
+        sophosBusy = true; defer { sophosBusy = false }
+        let journal = journal
+        do {
+            let result = try await Task.detached { try SophosCleaner.empty(measured: before, journal: journal) }.value
+            sophosSize = result.size
+            mapCache = [:]
+            map = DiskMap()
+            message = (result.complete ? "Le cache de Sophos est vidé." : "Le cache est vidé en partie, il reste \(format(result.size)).")
+                + "\nSi la place ne revient pas tout de suite, des instantanés Time Machine la retiennent. macOS les supprime en général sous 24 heures."
+        } catch SophosCache.Problem.cancelled {
+        } catch { message = error.localizedDescription }
     }
 
     func scanLarge() async {

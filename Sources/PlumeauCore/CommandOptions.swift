@@ -10,7 +10,7 @@ public struct UsageError: Error, Equatable, LocalizedError {
 public struct CommandOptions: Equatable, Sendable {
     public enum Command: String, CaseIterable, Sendable {
         case etat, processus, nettoyer, gros, doublons, traces, applis, desinstaller, maj, carte
-        case demarrage, entretien, securite, historique, restaurer, version, aide
+        case sophos, demarrage, entretien, securite, historique, restaurer, version, aide
 
         /// Commandes qui peuvent mettre des fichiers à la corbeille.
         public var removes: Bool { [.nettoyer, .gros, .doublons, .traces, .desinstaller].contains(self) }
@@ -19,7 +19,7 @@ public struct CommandOptions: Equatable, Sendable {
         var arguments: ClosedRange<Int> {
             switch self {
             case .desinstaller, .restaurer: return 1...1
-            case .carte, .entretien, .processus, .version, .aide: return 0...1
+            case .carte, .entretien, .processus, .version, .sophos, .aide: return 0...1
             case .demarrage: return 0...2
             default: return 0...0
             }
@@ -66,7 +66,13 @@ public struct CommandOptions: Equatable, Sendable {
         guard command.arguments.contains(options.arguments.count) else {
             throw UsageError("Nombre d'arguments incorrect pour « \(command.rawValue) ».")
         }
-        if !command.removes, options.apply || options.all || !options.only.isEmpty {
+        if command == .sophos {
+            guard options.arguments.isEmpty || ["mesurer", "vider"].contains(options.arguments[0]) else {
+                throw UsageError("« sophos » accepte mesurer ou vider.")
+            }
+            if options.apply, options.arguments != ["vider"] { throw UsageError("--appliquer ne sert ici qu'à « sophos vider ».") }
+        }
+        if !command.removes, (options.apply && command != .sophos) || options.all || !options.only.isEmpty {
             throw UsageError("« \(command.rawValue) » n'accepte ni --appliquer, ni --tout, ni --seulement.")
         }
         if options.minimumMB != nil, command != .gros, command != .doublons {

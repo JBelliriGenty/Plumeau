@@ -46,9 +46,12 @@ struct RootView: View {
         switch model.section ?? .overview {
         case .overview: OverviewView(gauges: model.gauges)
         case .junk:
+            VStack(spacing: 0) {
+            if model.sophosPresent { SophosBanner() }
             CleanListView(section: .junk, items: model.junk, scanned: model.junkScanned,
                           intro: "Caches, journaux de plus d'une semaine et fichiers de développement. Les applis les recréent seules.",
                           scan: { await model.scanJunk() })
+            }
         case .large:
             CleanListView(section: .large, items: model.large, scanned: model.largeScanned,
                           intro: "Fichiers de plus de 100 Mo dans vos dossiers. Les photothèques et les fichiers iCloud sont laissés de côté.",
@@ -366,6 +369,40 @@ struct CleanListView: View {
                 }
                 TrashBar(items: items, section: section)
             }
+        }
+    }
+}
+
+// MARK: Cache de Sophos
+
+struct SophosBanner: View {
+    @EnvironmentObject var model: AppModel
+    @StateObject private var confirm = Flag()
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "shield.lefthalf.filled").foregroundStyle(Color.ocre)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.sophosSize.map { "Cache de Sophos : \(format($0))" } ?? "Sophos garde un cache sur ce Mac").font(.headline)
+                Text("Ces copies de secours contre les rançongiciels peuvent gonfler à cause de fausses alertes. Il faut un mot de passe administrateur pour les mesurer.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Link("Lire la fiche de Sophos", destination: SophosCache.help)
+            }
+            Spacer()
+            if model.sophosBusy {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Mesurer") { Task { await model.measureSophos() } }
+                if let size = model.sophosSize, size > 1_000_000 { Button("Vider…") { confirm.on = true } }
+            }
+        }
+        .padding(16)
+        .background(Color.ocre.opacity(0.12))
+        .confirmationDialog("Effacer définitivement le cache de Sophos ?", isPresented: $confirm.on) {
+            Button("Effacer \(format(model.sophosSize ?? 0))", role: .destructive) { Task { await model.emptySophos() } }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text("Ce contenu ne va pas à la corbeille et ne pourra pas être remis en place. N'effacez rien si Sophos signale un rançongiciel ou si des fichiers sont devenus illisibles. Si Sophos est géré par une entreprise, demandez d'abord à son administrateur.")
         }
     }
 }

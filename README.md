@@ -16,14 +16,17 @@ and a [Wazuh](https://wazuh.com) agent are on.
 
 ## What it does with your files
 
-- Plumeau deletes nothing. Everything goes to the Trash, which you empty yourself in the Finder.
+- Plumeau deletes nothing, with the one exception below. Everything goes to the Trash, which you empty yourself in the Finder.
 - The history screen puts an item back, as long as the Trash has not been emptied.
 - One guard, `PathGuard`, refuses whatever is not explicitly allowed: symbolic links, Apple's own items,
   keychains, Mail, Photos, iCloud, OneDrive, `.ssh`, other volumes, other users' files.
 - Each item is checked again right before it moves. If it was replaced, or if its app is open, it stays.
 - Every operation is written to `~/Library/Application Support/Plumeau/journal.jsonl` first. No journal, no removal.
 - Safari's files are visible only once you give Plumeau Full Disk Access. Its bookmarks, reading list and passwords stay out of reach.
-- It never asks for administrator rights.
+- It asks for administrator rights in one case only: the Sophos ransomware cache, `/Library/Caches/com.sophos.cg`, which
+  can grow to hundreds of gigabytes. Plumeau measures it, then empties it for good if you confirm, following
+  [Sophos's own instructions](https://support.home.sophos.com/hc/en-us/articles/360000129706-Sophos-Home-Known-Issues).
+  macOS asks for the password; Plumeau never sees it. If Sophos protects the folder, Plumeau stops.
 - It uses the network for two things. Once a day it asks GitHub whether a newer Plumeau exists, which you can turn
   off. When you look for app updates, Apple's App Store lookup gets the identifiers of your App Store apps, and
   each other app's own update feed is read.

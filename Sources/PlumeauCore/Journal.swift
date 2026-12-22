@@ -13,14 +13,15 @@ public struct MovedFile: Codable, Sendable, Equatable {
 }
 
 public struct JournalEntry: Codable, Identifiable, Sendable, Equatable {
-    public enum State: String, Codable, Sendable { case started, trashed, failed, restored
+    public enum State: String, Codable, Sendable { case started, trashed, failed, restored, emptied
 
         public var label: String {
             switch self {
-            case .started: return "Interrompu, à vérifier dans la corbeille"
+            case .started: return "Interrompu, à vérifier"
             case .trashed: return "Mis à la corbeille"
             case .failed: return "Échec"
             case .restored: return "Remis en place"
+            case .emptied: return "Vidé définitivement"
             }
         }
     }

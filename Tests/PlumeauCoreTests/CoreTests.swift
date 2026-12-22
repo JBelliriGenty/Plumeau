@@ -479,4 +479,48 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(UnreadableHint.note(for: ["/Library/Caches/com.sophos.cgx"]).contains("Sophos"))
         XCTAssertFalse(UnreadableHint.note(for: []).contains("Sophos"))
     }
+
+    // MARK: Cache de Sophos
+
+    func testSophosScriptIsFixedAndGuarded() {
+        for action in [SophosCache.Action.measure, .empty] {
+            let script = SophosCache.script(action)
+            XCTAssertTrue(script.contains("p=/Library/Caches/com.sophos.cg\n"))
+            XCTAssertTrue(script.contains("[ ! -L \"$p\" ]"))
+            XCTAssertFalse(script.contains("\\"))
+        }
+        XCTAssertFalse(SophosCache.script(.measure).contains("-delete"))
+        XCTAssertFalse(SophosCache.script(.measure).contains("chflags"))
+    }
+
+    func testSophosAnswers() throws {
+        XCTAssertEqual(try SophosCache.parse(status: 0, text: "2048 0"), .init(size: 2_097_152, complete: true))
+        XCTAssertEqual(try SophosCache.parse(status: 0, text: "4 1").complete, false)
+        func problem(_ status: Int32, _ text: String) -> SophosCache.Problem? {
+            do { _ = try SophosCache.parse(status: status, text: text); return nil } catch { return error as? SophosCache.Problem }
+        }
+        XCTAssertEqual(problem(1, "0:1: execution error: User canceled. (-128)"), .cancelled)
+        XCTAssertEqual(problem(1, "0:1: execution error: x (3)"), .unexpectedFolder)
+        XCTAssertEqual(problem(1, "0:1: execution error: x (4)"), .protected)
+        XCTAssertNotNil(problem(0, " 0")); XCTAssertNotNil(problem(0, "-1 0")); XCTAssertNotNil(problem(1, "x"))
+    }
+
+    func testSophosIsEmptiedOnlyWhenNamed() throws {
+        XCTAssertTrue(try CommandOptions.parse(["sophos", "vider", "--appliquer"], currentDirectory: "/").apply)
+        for bad in [["sophos", "--appliquer"], ["sophos", "mesurer", "--appliquer"], ["sophos", "x"], ["sophos", "vider", "--tout"]] {
+            XCTAssertThrowsError(try CommandOptions.parse(bad, currentDirectory: "/"))
+        }
+    }
+
+    func testSophosIsJournaledAndNeverRunsWithoutJournal() throws {
+        let journal = Journal(url: URL(fileURLWithPath: home + "/journal-sophos.jsonl"))
+        _ = try SophosCache.empty(measured: 5, journal: journal) { .init(size: 0, complete: true) }
+        XCTAssertEqual(journal.entries().first?.state, .emptied)
+        XCTAssertThrowsError(try SophosCache.empty(measured: 5, journal: journal) { throw SophosCache.Problem.protected })
+        XCTAssertTrue(journal.entries().contains { $0.state == .failed })
+        var ran = false
+        let broken = Journal(url: URL(fileURLWithPath: "/dev/null/x/journal.jsonl"))
+        XCTAssertThrowsError(try SophosCache.empty(measured: 5, journal: broken) { ran = true; return .init(size: 0, complete: true) })
+        XCTAssertFalse(ran)
+    }
 }
