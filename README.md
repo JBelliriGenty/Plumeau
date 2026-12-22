@@ -5,7 +5,7 @@ The interface is in French. *Plumeau* means feather duster.
 
 - **Nettoyage**: app caches, logs older than a week, developer build files
 - **Gros fichiers**, **Doublons**: large files, and files with identical content, compared byte by byte
-- **Traces de navigation**: history and cookies of Chrome, Edge, Brave, Vivaldi, Arc and Firefox
+- **Traces de navigation**: history and cookies of Safari, Chrome, Edge, Brave, Vivaldi, Arc and Firefox
 - **Applis**, **Mises à jour**: uninstall an app with its leftovers, look for new versions
 - **Carte du disque**, **Optimisation**, **Sécurité**: disk usage, launch agents, state of the Mac's protections
 
@@ -22,6 +22,7 @@ and a [Wazuh](https://wazuh.com) agent are on.
   keychains, Mail, Photos, iCloud, OneDrive, `.ssh`, other volumes, other users' files.
 - Each item is checked again right before it moves. If it was replaced, or if its app is open, it stays.
 - Every operation is written to `~/Library/Application Support/Plumeau/journal.jsonl` first. No journal, no removal.
+- Safari's files are visible only once you give Plumeau Full Disk Access. Its bookmarks, reading list and passwords stay out of reach.
 - It never asks for administrator rights.
 - It uses the network only when you look for app updates: Apple's App Store lookup gets the identifiers of your
   App Store apps, and each other app's own update feed is read.

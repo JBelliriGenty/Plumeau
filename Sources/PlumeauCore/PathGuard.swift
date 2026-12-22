@@ -12,7 +12,7 @@ public enum Purpose: String, Codable, Sendable {
 
 public enum GuardError: Error, Equatable, LocalizedError {
     case malformedPath, outsideScope, protectedPath, symbolicLink, missing
-    case wrongKind, otherVolume, notOwner, changedSinceScan, inUse, cloudItem
+    case wrongKind, otherVolume, notOwner, changedSinceScan, inUse, fileOpen, cloudItem
 
     public var errorDescription: String? {
         switch self {
@@ -26,6 +26,7 @@ public enum GuardError: Error, Equatable, LocalizedError {
         case .notOwner: return "L'élément appartient à un autre utilisateur."
         case .changedSinceScan: return "L'élément a changé depuis l'analyse."
         case .inUse: return "L'appli concernée est ouverte."
+        case .fileOpen: return "Un programme utilise encore ce fichier. Quittez le navigateur, puis réessayez."
         case .cloudItem: return "Élément synchronisé dans le nuage : le retirer l'effacerait partout."
         }
     }
@@ -87,7 +88,7 @@ public struct PathGuard: Sendable {
         case .appBundle: return applicationRoots
         case .leftover: return Self.leftoverFolders.map { home + "/Library/" + $0 }
         case .userFile: return [home]
-        case .privacy: return Browser.all.map { home + "/Library/Application Support/" + $0.folder }
+        case .privacy: return Browser.all.flatMap(\.locations).map { home + "/" + $0.root }
         }
     }
 
@@ -109,8 +110,13 @@ public struct PathGuard: Sendable {
         guard let last = relative.last else { throw GuardError.outsideScope }
 
         // 3. Protections, sans tenir compte de la casse (APFS l'ignore par défaut).
+        // Les navigateurs rangent favoris et mots de passe à côté des traces : seule une liste fermée de fichiers
+        // est permise, y compris dans le dossier de Safari, protégé pour tous les autres usages.
+        if purpose == .privacy, Browser.matchIncludingCompanions(String(path.dropFirst(home.count + 1))) == nil {
+            throw GuardError.protectedPath
+        }
         let folded = path.lowercased()
-        for item in Self.protectedInHome {
+        for item in Self.protectedInHome where purpose != .privacy {
             let protected = (home + "/" + item).lowercased()
             if folded == protected || folded.hasPrefix(protected + "/") || protected.hasPrefix(folded + "/") {
                 throw GuardError.protectedPath
@@ -129,11 +135,7 @@ public struct PathGuard: Sendable {
         case .developer:
             break
         case .privacy:
-            // Liste fermée : favoris, mots de passe et extensions sont dans les mêmes dossiers.
-            guard let browser = Browser.all.first(where: { root.hasSuffix("/" + $0.folder) }),
-                  let profile = relative.first, browser.isProfile(profile),
-                  browser.traces.keys.contains(relative.dropFirst().joined(separator: "/"))
-            else { throw GuardError.protectedPath }
+            break // Déjà limité à une liste fermée, plus haut.
         case .appBundle:
             guard relative.count <= 2, last.lowercased().hasSuffix(".app"),
                   !relative.dropLast().contains(where: { $0.lowercased().hasSuffix(".app") })

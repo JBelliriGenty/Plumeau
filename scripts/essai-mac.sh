@@ -21,6 +21,9 @@ touch -t 202601010000 "$L/Caches/"* "$L/Logs/Exemple/ancien.log"
 mkfile 2m "$H/Documents/rapport.bin"; cp "$H/Documents/rapport.bin" "$H/Movies/rapport copie.bin"
 mkdir -p "$L/Application Support/Google/Chrome/Default/Network"
 for name in History Bookmarks Network/Cookies; do echo factice > "$L/Application Support/Google/Chrome/Default/$name"; done
+mkdir -p "$L/Safari" "$L/Containers/com.apple.Safari/Data/Library/Cookies"
+for name in History.db History.db-wal History.db-shm Bookmarks.plist; do echo factice > "$L/Safari/$name"; done
+echo factice > "$L/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies"
 swift build --product Plumeau
 swift build --product PlumeauCLI
 ( cd "$H" && find . -not -path './.Trash*' -not -path './Library/Application Support/Plumeau*' | sort ) > "$OUT/avant.txt"

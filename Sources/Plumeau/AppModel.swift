@@ -113,6 +113,7 @@ final class AppModel: ObservableObject {
     @Published var duplicatesScanned = false
     @Published var privacy: [CleanItem] = []
     @Published var privacyScanned = false
+    @Published var safariHidden = false
     @Published var updates: [UpdateRow] = []
     @Published var updatesChecked = false
     @Published var updatesUnknown = 0
@@ -196,9 +197,11 @@ final class AppModel: ObservableObject {
     func scanPrivacy() async {
         busy.insert(.privacy); defer { busy.remove(.privacy) }
         let pathGuard = pathGuard
-        let items = await Task.detached {
-            PrivacyScanner(pathGuard: pathGuard, running: SystemProbe.runningApps()).scan()
+        let (items, hidden) = await Task.detached {
+            let scanner = PrivacyScanner(pathGuard: pathGuard, running: SystemProbe.runningApps())
+            return (scanner.scan(), scanner.isSafariHidden)
         }.value
+        safariHidden = hidden
         replaceSelection(old: privacy, new: items)
         privacy = items
         privacyScanned = true

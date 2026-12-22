@@ -24,7 +24,7 @@ public struct Engine: Sendable {
         let journal = Journal(url: URL(fileURLWithPath: home + "/Library/Application Support/Plumeau/journal.jsonl"))
         self.journal = journal
         cleaner = Cleaner(pathGuard: pathGuard, journal: journal, trasher: SystemTrash(),
-                          running: { SystemProbe.runningApps() })
+                          running: { SystemProbe.runningApps() }, isOpen: { SystemProbe.isOpen($0) })
     }
 
     public static let isCloudItem: @Sendable (String) -> Bool = {

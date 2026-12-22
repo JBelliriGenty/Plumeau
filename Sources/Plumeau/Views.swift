@@ -52,9 +52,12 @@ struct RootView: View {
                           scan: { await model.scanLarge() })
         case .duplicates: DuplicatesView()
         case .privacy:
+            VStack(spacing: 0) {
+            if model.safariHidden { SafariAccessBanner() }
             CleanListView(section: .privacy, items: model.privacy, scanned: model.privacyScanned,
-                          intro: "Historique et cookies de Chrome, Edge, Brave, Vivaldi, Arc et Firefox. Ces traces restent lisibles dans la corbeille tant qu'elle n'est pas vidée.",
+                          intro: "Historique et cookies de Safari, Chrome, Edge, Brave, Vivaldi, Arc et Firefox. Ces traces restent lisibles dans la corbeille tant qu'elle n'est pas vidée.",
                           scan: { await model.scanPrivacy() })
+            }
         case .updates: UpdatesView()
         case .apps: AppsView()
         case .map: MapView()
@@ -215,9 +218,7 @@ struct CleanListView: View {
     let scan: () async -> Void
 
     private var groups: [(String, [CleanItem])] {
-        if section == .privacy {
-            return Dictionary(grouping: items, by: \.name).sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
-        }
+        if section == .privacy { return [("Navigateurs", items)] }
         guard section == .junk else { return [("Du plus gros au plus petit", items)] }
         return [("Caches", Purpose.cache), ("Journaux", .log), ("Développement", .developer)]
             .map { title, purpose in (title, items.filter { $0.purpose == purpose }) }
@@ -250,6 +251,27 @@ struct CleanListView: View {
                 TrashBar(items: items, section: section)
             }
         }
+    }
+}
+
+// MARK: Traces de navigation
+
+struct SafariAccessBanner: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "lock.fill").foregroundStyle(Color.ocre)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("macOS cache les données de Safari").font(.headline)
+                Text("Ajoutez Plumeau dans Réglages Système, Confidentialité et sécurité, Accès complet au disque. Quittez puis rouvrez Plumeau, et relancez l'analyse.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Ouvrir les réglages") { model.openFullDiskAccess() }
+        }
+        .padding(16)
+        .background(Color.ocre.opacity(0.12))
     }
 }
 

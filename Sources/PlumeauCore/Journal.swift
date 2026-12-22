@@ -5,6 +5,13 @@ import Darwin
 import Glibc
 #endif
 
+/// Fichier annexe déplacé avec le fichier principal, et remis en place avec lui.
+public struct MovedFile: Codable, Sendable, Equatable {
+    public let originalPath: String
+    public let trashPath: String
+    public let identity: FileIdentity
+}
+
 public struct JournalEntry: Codable, Identifiable, Sendable, Equatable {
     public enum State: String, Codable, Sendable { case started, trashed, failed, restored
 
@@ -26,14 +33,16 @@ public struct JournalEntry: Codable, Identifiable, Sendable, Equatable {
     public var trashPath: String?
     public var trashedIdentity: FileIdentity?
     public var message: String?
+    public var companions: [MovedFile]?
 
-    /// « History » seul ne dit pas de quel navigateur il s'agit.
+    /// « History.db » seul ne dit pas de quel navigateur il s'agit.
     public var title: String {
         let name = (originalPath as NSString).lastPathComponent
         guard purpose == .privacy,
-              let browser = Browser.all.first(where: { originalPath.contains("/Library/Application Support/\($0.folder)/") })
+              let library = originalPath.range(of: "/Library/"),
+              let match = Browser.match(String(originalPath[originalPath.index(after: library.lowerBound)...]))
         else { return name }
-        return "\(browser.name) : \(name)"
+        return "\(match.browser.name) : \(match.trace.title)"
     }
 }
 

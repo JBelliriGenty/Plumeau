@@ -31,10 +31,14 @@ public struct Cleaner: Sendable {
     let journal: Journal
     let trasher: Trashing
     let running: @Sendable () -> RunningApps
+    /// Vrai si un programme tient un de ces fichiers ouvert.
+    let isOpen: @Sendable ([String]) -> Bool
 
     public init(pathGuard: PathGuard, journal: Journal, trasher: Trashing,
-                running: @escaping @Sendable () -> RunningApps) {
-        self.pathGuard = pathGuard; self.journal = journal; self.trasher = trasher; self.running = running
+                running: @escaping @Sendable () -> RunningApps,
+                isOpen: @escaping @Sendable ([String]) -> Bool = { _ in false }) {
+        self.pathGuard = pathGuard; self.journal = journal; self.trasher = trasher
+        self.running = running; self.isOpen = isOpen
     }
 
     public func clean(_ items: [CleanItem]) -> CleanReport {
@@ -42,22 +46,38 @@ public struct Cleaner: Sendable {
         for item in items {
             var entry = JournalEntry(id: UUID(), date: Date(), originalPath: item.path, purpose: item.purpose,
                                      size: item.size, state: .started)
+            var companions: [(path: String, identity: FileIdentity)] = []
             do {
                 if let owner = item.owner, running().isUsing(owner) { throw GuardError.inUse }
                 try pathGuard.check(item.path, purpose: item.purpose, expected: item.identity)
+                if item.purpose == .privacy {
+                    companions = try Browser.companionSuffixes.map { item.path + $0 }
+                        .filter { FileIdentity.read($0) != nil }
+                        .map { ($0, try pathGuard.check($0, purpose: .privacy)) }
+                    if isOpen([item.path] + companions.map(\.path)) { throw GuardError.fileOpen }
+                }
                 // Sans trace écrite, pas de suppression.
                 try journal.append(entry)
             } catch {
                 report.failures.append((item.path, error.localizedDescription))
                 continue
             }
+            var moved: [MovedFile] = []
             do {
+                for companion in companions {
+                    let destination = try trasher.trash(companion.path)
+                    moved.append(MovedFile(originalPath: companion.path, trashPath: destination,
+                                           identity: FileIdentity.read(destination) ?? companion.identity))
+                }
                 let destination = try trasher.trash(item.path)
                 entry.state = .trashed
                 entry.trashPath = destination
                 entry.trashedIdentity = FileIdentity.read(destination) ?? item.identity
+                entry.companions = moved.isEmpty ? nil : moved
                 report.trashed.append(entry)
             } catch {
+                // Tout ou rien : une base séparée de ses annexes serait abîmée.
+                for file in moved.reversed() { try? FileManager.default.moveItem(atPath: file.trashPath, toPath: file.originalPath) }
                 entry.state = .failed
                 entry.message = error.localizedDescription
                 report.failures.append((item.path, error.localizedDescription))
@@ -94,15 +114,26 @@ public struct Cleaner: Sendable {
 
     public func restore(_ entry: JournalEntry) throws {
         guard entry.state == .trashed, let trashPath = entry.trashPath else { throw RestoreError.notRestorable }
-        guard let current = FileIdentity.read(trashPath) else { throw RestoreError.missingFromTrash }
-        guard let expected = entry.trashedIdentity, expected.isSameObject(as: current) else {
-            throw RestoreError.replacedInTrash
+        guard let identity = entry.trashedIdentity else { throw RestoreError.notRestorable }
+        let files = (entry.companions ?? []) + [MovedFile(originalPath: entry.originalPath, trashPath: trashPath, identity: identity)]
+        for file in files {
+            guard let current = FileIdentity.read(file.trashPath) else { throw RestoreError.missingFromTrash }
+            guard file.identity.isSameObject(as: current) else { throw RestoreError.replacedInTrash }
+            guard FileIdentity.read(file.originalPath) == nil else { throw RestoreError.originalExists }
+            let parent = (file.originalPath as NSString).deletingLastPathComponent
+            guard FileIdentity.read(parent)?.kind == .directory else { throw RestoreError.parentMissing }
         }
-        guard FileIdentity.read(entry.originalPath) == nil else { throw RestoreError.originalExists }
-        let parent = (entry.originalPath as NSString).deletingLastPathComponent
-        guard FileIdentity.read(parent)?.kind == .directory else { throw RestoreError.parentMissing }
-        // moveItem échoue si la destination existe : aucun écrasement possible.
-        try FileManager.default.moveItem(atPath: trashPath, toPath: entry.originalPath)
+        var done: [MovedFile] = []
+        do {
+            for file in files {
+                // moveItem échoue si la destination existe : aucun écrasement possible.
+                try FileManager.default.moveItem(atPath: file.trashPath, toPath: file.originalPath)
+                done.append(file)
+            }
+        } catch {
+            for file in done.reversed() { try? FileManager.default.moveItem(atPath: file.originalPath, toPath: file.trashPath) }
+            throw error
+        }
         var restored = entry
         restored.state = .restored
         try journal.append(restored)

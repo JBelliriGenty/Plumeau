@@ -259,9 +259,6 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(scanner.scan().contains { $0.preselected })
         for name in ["Bookmarks", "Login Data"] { assertRefused(chrome + "/Default/" + name, .privacy, .protectedPath) }
         assertRefused(firefox + "/places.sqlite", .privacy, .protectedPath)
-        // Un journal SQLite non vide signale une base encore active.
-        try file(firefox + "/cookies.sqlite-wal")
-        XCTAssertFalse(scanner.scan().contains { $0.path.hasSuffix("cookies.sqlite") })
     }
 
     func testPrivacyRefusedWhileBrowserRuns() throws {
@@ -337,6 +334,67 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: base + "/journal.jsonl"))
         try file(home + "/Library/Application Support/Google/Chrome/Default/History")
         _ = cleaner.clean(PrivacyScanner(pathGuard: pathGuard, running: RunningApps()).scan())
-        XCTAssertEqual(journal.entries().map(\.title), ["Chrome : History"])
+        XCTAssertEqual(journal.entries().map(\.title), ["Chrome : Historique"])
+    }
+
+    // MARK: Safari
+
+    var safari: String { home + "/Library/Safari" }
+
+    func testSafariListsTracesOnly() throws {
+        let id = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+        for name in ["History.db", "Bookmarks.plist", "Downloads.plist", "Profiles/\(id)/History.db", "Profiles/\(id)/Bookmarks.plist", "Profiles/autre/History.db"] {
+            try file(safari + "/" + name)
+        }
+        let data = home + "/Library/Containers/com.apple.Safari/Data/Library"
+        try file(data + "/Cookies/Cookies.binarycookies"); try file(data + "/Preferences/com.apple.Safari.plist")
+        let items = PrivacyScanner(pathGuard: pathGuard, running: RunningApps()).scan()
+        XCTAssertEqual(items.map(\.name), ["Safari : Historique", "Safari : Liste des téléchargements",
+                                           "Safari, profil 6F9619FF : Historique", "Safari : Cookies"])
+        XCTAssertFalse(items.contains { $0.preselected })
+        for path in [safari, safari + "/Bookmarks.plist", safari + "/Bookmarks.plist-wal", safari + "/history.db/x", safari + "/Profiles",
+                     data + "/Preferences/com.apple.Safari.plist"] { assertRefused(path, .privacy) }
+        for purpose in [Purpose.cache, .leftover, .userFile] { assertRefused(safari + "/History.db", purpose) }
+    }
+
+    func testDatabaseMovesWithItsCompanions() throws {
+        let all = ["History.db", "History.db-wal", "History.db-shm"].map { safari + "/" + $0 }
+        for path in all { try file(path) }
+        try file(safari + "/Bookmarks.plist")
+        let (cleaner, journal) = try cleaner()
+        let report = cleaner.clean(PrivacyScanner(pathGuard: pathGuard, running: RunningApps()).scan())
+        XCTAssertEqual(report.trashed.count, 1)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: safari), ["Bookmarks.plist"])
+        // Safari a recréé un fichier annexe : rien ne doit revenir à moitié.
+        try file(all[2])
+        XCTAssertThrowsError(try cleaner.restore(journal.entries()[0]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: all[0])); XCTAssertFalse(FileManager.default.fileExists(atPath: all[1]))
+        try FileManager.default.removeItem(atPath: all[2])
+        try cleaner.restore(journal.entries()[0])
+        for path in all { XCTAssertTrue(FileManager.default.fileExists(atPath: path)) }
+    }
+
+    func testDatabaseStaysWholeWhenTrashFails() throws {
+        struct FailsOnMain: Trashing {
+            let inner: FolderTrash
+            func trash(_ path: String) throws -> String {
+                if path.hasSuffix("History.db") { throw CocoaError(.fileWriteNoPermission) }
+                return try inner.trash(path)
+            }
+        }
+        try file(safari + "/History.db"); try file(safari + "/History.db-wal")
+        let journal = Journal(url: URL(fileURLWithPath: base + "/journal.jsonl"))
+        let cleaner = Cleaner(pathGuard: pathGuard, journal: journal, trasher: FailsOnMain(inner: FolderTrash(folder: home + "/.Trash")), running: { RunningApps() })
+        XCTAssertEqual(cleaner.clean(PrivacyScanner(pathGuard: pathGuard, running: RunningApps()).scan()).trashed.count, 0)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: safari)), ["History.db", "History.db-wal"])
+    }
+
+    func testOpenDatabaseIsRefused() throws {
+        try file(safari + "/History.db")
+        let journal = Journal(url: URL(fileURLWithPath: base + "/journal.jsonl"))
+        let cleaner = Cleaner(pathGuard: pathGuard, journal: journal, trasher: FolderTrash(folder: home + "/.Trash"),
+                              running: { RunningApps() }, isOpen: { $0.contains { $0.hasSuffix("History.db") } })
+        XCTAssertEqual(cleaner.clean(PrivacyScanner(pathGuard: pathGuard, running: RunningApps()).scan()).trashed.count, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: safari + "/History.db"))
     }
 }

@@ -133,6 +133,11 @@ public enum SystemProbe {
         .sorted { $0.memory > $1.memory }
     }
 
+    public static func isOpen(_ paths: [String]) -> Bool {
+        let output = run("/usr/sbin/lsof", ["-t", "--"] + paths)
+        return output.text.split(separator: "\n").contains { Int32($0) != nil }
+    }
+
     // MARK: Lancement automatique
 
     public static func launchAgents(home: String) -> [AgentRow] {

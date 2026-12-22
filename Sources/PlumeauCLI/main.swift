@@ -118,7 +118,11 @@ func run(_ options: CommandOptions) async throws -> Int32 {
                                       isCloudItem: Engine.isCloudItem).scan()
         return try remove(groups.flatMap(\.items), options, engine, groups: groups)
     case .traces:
-        return try remove(PrivacyScanner(pathGuard: pathGuard, running: SystemProbe.runningApps()).scan(), options, engine)
+        let scanner = PrivacyScanner(pathGuard: pathGuard, running: SystemProbe.runningApps())
+        if scanner.isSafariHidden {
+            FileHandle.standardError.write(Data("Safari est caché par macOS : donnez l'accès complet au disque à votre terminal.\n".utf8))
+        }
+        return try remove(scanner.scan(), options, engine)
 
     case .applis:
         let apps = AppScanner(pathGuard: pathGuard).installedApps()
