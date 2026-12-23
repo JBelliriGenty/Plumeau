@@ -487,9 +487,10 @@ final class CoreTests: XCTestCase {
     }
 
     func testUnreadableHintNamesOnlyKnownFolders() {
-        XCTAssertTrue(UnreadableHint.note(for: ["/private/x", "/Library/Caches/com.sophos.cg"]).contains("Sophos"))
-        XCTAssertFalse(UnreadableHint.note(for: ["/Library/Caches/com.sophos.cgx"]).contains("Sophos"))
-        XCTAssertFalse(UnreadableHint.note(for: []).contains("Sophos"))
+        XCTAssertTrue(UnreadableHint.note(for: ["/private/x", "/Library/Caches/com.sophos.cg"], size: 600_000_000_000).contains("Sophos"))
+        XCTAssertFalse(UnreadableHint.note(for: ["/Library/Caches/com.sophos.cg"], size: 6_000_000_000).contains("Sophos"))
+        XCTAssertFalse(UnreadableHint.note(for: ["/Library/Caches/com.sophos.cgx"], size: 600_000_000_000).contains("Sophos"))
+        XCTAssertFalse(UnreadableHint.note(for: [], size: 600_000_000_000).contains("Sophos"))
     }
 
     // MARK: Cache de Sophos

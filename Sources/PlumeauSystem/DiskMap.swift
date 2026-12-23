@@ -49,7 +49,7 @@ public struct DiskMap: Sendable {
             let rest = VolumeUsage.split(hidden: volumes.data - counted, reclaimable: SystemProbe.disk().reclaimable)
             if rest.unknown > 0 {
                 map.add(MapRow(path: nil, name: "Non attribué", size: rest.unknown, kind: .other,
-                               note: UnreadableHint.note(for: map.unreadable)))
+                               note: UnreadableHint.note(for: map.unreadable, size: rest.unknown)))
             }
             if rest.reclaimable > 0 {
                 map.add(MapRow(path: nil, name: "Libérable par macOS", size: rest.reclaimable, kind: .reclaimable,
