@@ -487,7 +487,6 @@ final class CoreTests: XCTestCase {
             let script = SophosCache.script(action)
             XCTAssertTrue(script.contains("p=/Library/Caches/com.sophos.cg\n"))
             XCTAssertTrue(script.contains("[ ! -L \"$p\" ]"))
-            XCTAssertTrue(script.contains("-lt 500 ] || exit 5"))
             XCTAssertFalse(script.contains("\\"))
         }
         XCTAssertFalse(SophosCache.script(.measure).contains("-delete"))
@@ -503,7 +502,6 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(problem(1, "0:1: execution error: User canceled. (-128)"), .cancelled)
         XCTAssertEqual(problem(1, "0:1: execution error: x (3)"), .unexpectedFolder)
         XCTAssertEqual(problem(1, "0:1: execution error: x (4)"), .protected)
-        XCTAssertEqual(problem(1, "0:1: execution error: x (5)"), .unexpectedOwner)
         XCTAssertNotNil(problem(0, " 0")); XCTAssertNotNil(problem(0, "-1 0")); XCTAssertNotNil(problem(1, "x"))
     }
 

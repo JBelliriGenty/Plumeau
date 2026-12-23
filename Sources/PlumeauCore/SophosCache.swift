@@ -17,31 +17,30 @@ public enum SophosCache {
     }
 
     public enum Problem: Error, Equatable, LocalizedError {
-        case cancelled, unexpectedFolder, unexpectedOwner, protected, failed(String)
+        case cancelled, unexpectedFolder, protected, failed(String)
 
         public var errorDescription: String? {
             switch self {
             case .cancelled: return "Annulé. Rien n'a été fait."
             case .unexpectedFolder: return "Le dossier de Sophos est absent ou n'a pas la forme attendue. Rien n'a été fait."
-            case .unexpectedOwner: return "Le dossier de Sophos appartient à un compte d'utilisateur, pas au système. Par prudence, rien n'a été fait."
             case .protected: return "macOS ou Sophos protège ce dossier. Rien n'a été effacé. Plumeau s'est arrêté et n'essaie pas de contourner cette protection."
             case .failed(let text): return "Échec : \(text)"
             }
         }
     }
 
-    /// `/Library/Caches` est ouvert à tous : le dossier doit être un vrai dossier, et appartenir à root ou à un compte
-    /// de service, comme celui de Sophos. Sur macOS, les comptes d'utilisateur commencent à 500.
+    /// `/Library/Caches` est ouvert à tous : le dossier doit être un vrai dossier, pas un lien. Son propriétaire n'est pas
+    /// contrôlé, car il change d'un Mac à l'autre (compte 502 constaté). `chflags -R`, `find` et `du` ne suivent aucun lien :
+    /// rien n'est effacé hors de ce dossier, quel que soit son propriétaire.
     public static func script(_ action: Action) -> String {
-        script(action, path: path, ownersBelow: 500)
+        script(action, path: path)
     }
 
-    static func script(_ action: Action, path: String, ownersBelow limit: Int) -> String {
+    static func script(_ action: Action, path: String) -> String {
         var lines = [
             "export LC_ALL=C PATH=/usr/bin:/bin:/usr/sbin:/sbin",
             "p=\(path)",
             "[ -d \"$p\" ] && [ ! -L \"$p\" ] || exit 3",
-            "[ \"$(stat -f %u \"$p\")\" -lt \(limit) ] || exit 5",
             "ls \"$p\" >/dev/null 2>&1 || exit 4",
             "r=0",
         ]
@@ -70,7 +69,6 @@ public enum SophosCache {
             if text.hasSuffix("(-128)") { throw Problem.cancelled }
             if text.hasSuffix("(3)") { throw Problem.unexpectedFolder }
             if text.hasSuffix("(4)") { throw Problem.protected }
-            if text.hasSuffix("(5)") { throw Problem.unexpectedOwner }
             throw Problem.failed(text)
         }
         let fields = text.split(separator: " ")
