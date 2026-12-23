@@ -8,7 +8,13 @@ import SwiftUI
 @MainActor
 final class NetworkMonitor: ObservableObject {
     enum Column { case name, received, sent }
+    enum PortColumn { case port, proto, name, access }
 
+    /// `nil` avant le premier relevé, ou si macOS n'a rien répondu.
+    @Published private(set) var ports: [OpenPort]?
+    @Published private(set) var portColumn = PortColumn.port
+    @Published private(set) var portsReversed = false
+    @Published var showsAllPorts = false
     @Published private(set) var apps: [AppTraffic] = []
     @Published private(set) var loaded = false
     @Published private(set) var connection = ConnectionInfo()
@@ -30,13 +36,15 @@ final class NetworkMonitor: ObservableObject {
             try? await Task.sleep(for: .seconds(loaded ? 4 : 2))
             guard !loaded || NSApp.occlusionState.contains(.visible) else { continue }
             let old = last
-            let (sample, rows) = await Task.detached {
-                let new = NetworkProbe.traffic()
-                return (new, NetworkProbe.apps(from: old, to: new))
+            let (sample, rows, open) = await Task.detached {
+                let new = NetworkProbe.traffic(), uses = NetworkProbe.ports(), names = NetworkProbe.processNames()
+                return (new, NetworkProbe.apps(from: old, to: new, ports: uses ?? [], names: names),
+                        uses.map { NetworkProbe.openPorts($0, names: names) })
             }.value
             guard !Task.isCancelled else { return }
             last = sample
             apps = rows
+            ports = open
             loaded = true
         }
     }
@@ -64,6 +72,27 @@ final class NetworkMonitor: ObservableObject {
     func sort(by new: Column) {
         reversed = column == new && !reversed
         column = new
+    }
+
+    func sortPorts(by new: PortColumn) {
+        portsReversed = portColumn == new && !portsReversed
+        portColumn = new
+    }
+
+    /// Le relevé arrive déjà dans l'ordre des numéros, qui départage les égalités.
+    var sortedPorts: [OpenPort] {
+        let all = Array((ports ?? []).enumerated())
+        func ordered(_ before: (OpenPort, OpenPort) -> Bool) -> [OpenPort] {
+            all.sorted { before($0.element, $1.element) || (!before($1.element, $0.element) && $0.offset < $1.offset) }.map(\.element)
+        }
+        let rows: [OpenPort]
+        switch portColumn {
+        case .port: rows = all.map(\.element)
+        case .proto: rows = ordered { !$0.udp && $1.udp }
+        case .name: rows = ordered { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .access: rows = ordered { !$0.localOnly && $1.localOnly }
+        }
+        return portsReversed ? rows.reversed() : rows
     }
 
     var sorted: [AppTraffic] {
@@ -119,6 +148,7 @@ struct NetworkView: View {
                     connection
                     if let wifi = monitor.wifi { wireless(wifi) }
                 }
+                openPorts
                 apps
             }
             .padding(24)
@@ -208,6 +238,61 @@ struct NetworkView: View {
         }
     }
 
+    // MARK: Ports
+
+    private var openPorts: some View {
+        let rows = monitor.sortedPorts
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Ports ouverts (TCP et UDP)").font(.title3.weight(.semibold))
+            HStack {
+                portHeading("Port", .port).frame(width: 60, alignment: .leading)
+                portHeading("Protocole", .proto).frame(width: 80, alignment: .leading)
+                portHeading("Appli", .name)
+                Spacer()
+                portHeading("Accessible depuis", .access).frame(width: 150, alignment: .trailing)
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            if !monitor.loaded {
+                ProgressView("Lecture des ports…").frame(maxWidth: .infinity).padding(20)
+            } else if monitor.ports == nil {
+                Text("macOS n'a pas donné la liste des ports.").foregroundStyle(.secondary)
+            } else if rows.isEmpty {
+                Text("Aucun port ouvert.").foregroundStyle(.secondary)
+            }
+            LazyVStack(spacing: 6) {
+                ForEach(monitor.showsAllPorts ? rows : Array(rows.prefix(8))) { port in
+                    portRow(port)
+                    Divider()
+                }
+            }
+            if rows.count > 8 {
+                Button(monitor.showsAllPorts ? "Réduire la liste" : "Afficher les \(rows.count) ports") { monitor.showsAllPorts.toggle() }
+            }
+            Text("Un port ouvert au réseau peut recevoir des connexions d'autres appareils, sauf si le pare-feu les bloque.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private func portHeading(_ title: String, _ column: NetworkMonitor.PortColumn) -> some View {
+        ColumnHeading(title: title, active: monitor.portColumn == column, up: !monitor.portsReversed) { monitor.sortPorts(by: column) }
+    }
+
+    private func portRow(_ port: OpenPort) -> some View {
+        HStack {
+            Text(String(port.port)).frame(width: 60, alignment: .leading).textSelection(.enabled)
+            Text(port.proto).frame(width: 80, alignment: .leading)
+            ProcessIcon(pid: port.pid)
+            Text(port.name).lineLimit(1)
+            if let service = PortUse.usualService(port.port, udp: port.udp) { Text(service).font(.caption).foregroundStyle(.secondary) }
+            Spacer()
+            Circle().fill(port.localOnly ? Color.sauge : Color.ocre).frame(width: 8, height: 8).accessibilityHidden(true)
+            Text(port.localOnly ? "Ce Mac seulement" : "Le réseau")
+        }
+        .monospacedDigit()
+        .help("Processus \(port.pid)")
+    }
+
     // MARK: Applis
 
     private var apps: some View {
@@ -232,7 +317,7 @@ struct NetworkView: View {
                     Divider()
                 }
             }
-            Text("« Écoute » : l'appli attend des connexions sur ce port. macOS cache les ports de ses propres services et des autres comptes.")
+            Text("« Écoute » : l'appli attend des connexions sur ce port.")
                 .font(.callout).foregroundStyle(.secondary)
         }
     }

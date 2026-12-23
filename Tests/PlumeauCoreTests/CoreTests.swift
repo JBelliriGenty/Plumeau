@@ -453,6 +453,7 @@ final class CoreTests: XCTestCase {
         XCTAssertThrowsError(try CommandOptions.parse(["processus", "memoire", "x"], currentDirectory: "/"))
         XCTAssertThrowsError(try CommandOptions.parse(["processus", "--appliquer"], currentDirectory: "/"))
         XCTAssertFalse(try CommandOptions.parse(["arreter", "42", "--forcer"], currentDirectory: "/").apply)
+        XCTAssertEqual(try CommandOptions.parse(["ports", "udp"], currentDirectory: "/").arguments, ["udp"])
         XCTAssertTrue(try CommandOptions.parse(["arreter", "42", "--appliquer"], currentDirectory: "/").apply)
         for bad in [["arreter"], ["arreter", "42", "--tout"], ["processus", "--forcer"], ["nettoyer", "--forcer"]] {
             XCTAssertThrowsError(try CommandOptions.parse(bad, currentDirectory: "/"))
@@ -521,57 +522,36 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(NetworkUsage.isPhysical("lo0"))
     }
 
-    func testPortsAreGroupedByProcess() {
+    func testPortsAreGroupedByProcess() throws {
         let text = """
-        p42
-        cnode
-        f12
-        PTCP
-        n127.0.0.1:8081
-        TST=LISTEN
-        TQR=0
-        f13
-        PTCP
-        n*:3000
-        TST=LISTEN
-        f14
-        PTCP
-        n[::1]:3000
-        TST=LISTEN
-        f15
-        PTCP
-        n192.168.1.2:50000->1.2.3.4:443
-        TST=ESTABLISHED
-        f16
-        PTCP
-        n[fe80::1]:50001->[2001:db8::1]:443
-        TST=ESTABLISHED
-        f17
-        PTCP
-        n192.168.1.2:50002->1.2.3.4:80
-        TST=CLOSE_WAIT
-        p43
-        cmdns
-        f5
-        PUDP
-        n*:5353
-        f6
-        PUDP
-        n*:*
-        p44
-        cvide
-        f5
-        PUDP
-        n*:*
+        time,,interface,state,bytes_in,bytes_out,rx_dupe,
+        18:22:13.1,python3.12.42,,,0,0,0,
+        18:22:13.1,tcp4 127.0.0.1:8081<->*:*,,Listen,,,,
+        18:22:13.1,tcp4 *:3000<->*:*,,Listen,,,,
+        18:22:13.1,tcp6 ::1.3000<->*.*,,Listen,,,,
+        18:22:13.1,tcp4 192.0.2.2:50000<->1.2.3.4:443,en0,Established,1,2,0,
+        18:22:13.1,tcp6 fe80::1%en0.50001<->2001:db8::1.443,en0,Established,1,2,0,
+        18:22:13.1,tcp4 192.0.2.2:50002<->1.2.3.4:80,en0,CloseWait,1,2,0,
+        18:22:13.1,sshd-session.9,,,0,0,0,
+        18:22:13.1,tcp4 192.0.2.2:22<->192.0.2.3:47880,en0,Established,1,2,0,
+        18:22:13.1,Ex, App.44,,,0,0,0,
+        time,,interface,type,bytes_in,bytes_out,
+        18:22:13.2,mDNSResponder.43,,,0,0,
+        18:22:13.2,udp4 *:5353<->*:*,en0,Wired,1,2,
+        18:22:13.2,udp4 *:*<->*:*,,,,,
+        18:22:13.2,python3.12.42,,,0,0,
+        18:22:13.2,quic4 192.0.2.2:51000<->1.2.3.4:443,en0,Wired,1,2,
         """
-        let ports = PortUse.parse(text)
-        XCTAssertEqual(ports.map(\.pid), [42, 43])
-        XCTAssertEqual(ports[0].summary, "Écoute : 3000, 8081 (ce Mac seulement) · Connexions : 443 (2)")
-        XCTAssertEqual(ports[1].summary, "Écoute : 5353 UDP")
-        XCTAssertTrue(PortUse.parse("").isEmpty)
-        // sshd ne garde que la connexion reçue, avec deux descripteurs.
-        let connection = "PTCP\nn192.168.1.2:22->192.168.1.3:47880\nTST=ESTABLISHED\n"
-        XCTAssertEqual(PortUse.parse("p9\ncsshd\nf4\n" + connection + "f5\n" + connection).first?.summary, "Connexions reçues : 22")
+        let ports = try XCTUnwrap(PortUse.parse(text))
+        XCTAssertEqual(ports.map(\.pid), [9, 42, 43])
+        XCTAssertEqual(ports[0].summary, "Connexions reçues : TCP 22")
+        XCTAssertEqual(ports[1].name, "python3.12")
+        XCTAssertEqual(ports[1].summary, "Écoute : TCP 3000, TCP 8081 (ce Mac seulement) · Connexions : TCP 443 (2), UDP 443")
+        XCTAssertEqual(ports[2].summary, "Écoute : UDP 5353")
+        XCTAssertNil(PortUse.parse(""))
+        XCTAssertEqual(PortUse.parse("time,,interface,state,\n"), [])
+        XCTAssertEqual(PortUse.usualService(22, udp: false), "SSH")
+        XCTAssertNil(PortUse.usualService(22, udp: true))
     }
 
     func testLatency() {

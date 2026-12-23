@@ -9,6 +9,7 @@ plumeau : nettoyage du Mac depuis le terminal
   processus [memoire|processeur|nom]  processus les plus gourmands, ou tous par nom
   arreter NUMERO [--forcer]  quitter un processus, avec --appliquer
   reseau                     débits, Wi-Fi, latence, et ports de chaque appli
+  ports [tcp|udp]            ports ouverts, et par quelle appli
   nettoyer                   caches, journaux, fichiers de développement
   gros [--min Mo]            gros fichiers (100 Mo par défaut)
   doublons [--min Mo]        fichiers identiques (1 Mo par défaut)
@@ -148,7 +149,7 @@ func run(_ options: CommandOptions) async throws -> Int32 {
         async let far = Task.detached { NetworkProbe.latency(to: NetworkProbe.internetTarget) }.value
         try await Task.sleep(for: .seconds(2))
         let rate = NetworkProbe.counters().rate(since: start, seconds: NetworkProbe.seconds(from: clock, to: .now)) ?? NetworkRate()
-        let apps = NetworkProbe.apps(from: sample, to: NetworkProbe.traffic()), (router, internet) = await (near, far)
+        let apps = NetworkProbe.apps(from: sample, to: NetworkProbe.traffic(), ports: NetworkProbe.ports() ?? [], names: NetworkProbe.processNames()), (router, internet) = await (near, far)
         if options.json {
             struct Output: Encodable {
                 let rate: NetworkRate, connection: ConnectionInfo, wifi: WiFiInfo?
@@ -170,6 +171,17 @@ func run(_ options: CommandOptions) async throws -> Int32 {
         print("\n reception       envoi  processus")
         for app in apps {
             print("\(column(formatRate(app.rate.received)))  \(column(formatRate(app.rate.sent)))  \(safe(app.name)) (\(app.id))\(app.ports.map { "  " + $0.summary } ?? "")")
+        }
+
+    case .ports:
+        if let argument = options.arguments.first, !["tcp", "udp"].contains(argument) { throw UsageError("Protocole inconnu : \(argument). Choisissez tcp ou udp.") }
+        guard let uses = NetworkProbe.ports() else { fail("macOS n'a pas donné la liste des ports.", code: 1) }
+        let rows = NetworkProbe.openPorts(uses, names: NetworkProbe.processNames())
+            .filter { options.arguments.isEmpty || ($0.udp ? "udp" : "tcp") == options.arguments[0] }
+        if options.json { try printJSON(rows) } else {
+            for row in rows {
+                print("\(column(String(row.port)))  \(row.proto)  \(row.localOnly ? "ce Mac  " : "réseau  ")  \(safe(row.name)) (\(row.pid))")
+            }
         }
 
     case .arreter:

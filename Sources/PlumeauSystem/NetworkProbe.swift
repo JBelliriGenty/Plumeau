@@ -43,6 +43,17 @@ public struct TrafficSample: Sendable {
     let totals: [Int32: NetworkUsage.Total]
 }
 
+/// Un port qui attend des connexions.
+public struct OpenPort: Identifiable, Sendable, Encodable {
+    public var id: String { "\(pid)-\(udp)-\(port)" }
+    public let port: Int
+    public let udp: Bool
+    public let localOnly: Bool
+    public let pid: Int32
+    public let name: String
+    public var proto: String { udp ? "UDP" : "TCP" }
+}
+
 public struct AppTraffic: Identifiable, Sendable, Encodable {
     public let id: Int32
     public let name: String
@@ -144,16 +155,29 @@ public enum NetworkProbe {
         return TrafficSample(date: .now, totals: NetworkUsage.parse(output.text))
     }
 
+    /// `nil` si macOS n'a rien répondu : cela ne veut pas dire qu'aucun port n'est ouvert.
+    public static func ports() -> [PortUse]? {
+        PortUse.parse(["tcp", "udp"].map { SystemProbe.run("/usr/bin/nettop", ["-L", "1", "-n", "-x", "-m", $0]).text }.joined(separator: "\n"))
+    }
+
+    /// Ports en attente de connexions, par numéro. Les noms viennent de `ps`, car `nettop` les coupe.
+    public static func openPorts(_ uses: [PortUse], names: [Int32: String]) -> [OpenPort] {
+        uses.flatMap { use in
+            use.listening.map { OpenPort(port: $0.port, udp: $0.udp, localOnly: $0.localOnly, pid: use.pid, name: names[use.pid] ?? use.name) }
+        }
+        .sorted { ($0.port, $0.udp ? 1 : 0, $0.pid) < ($1.port, $1.udp ? 1 : 0, $1.pid) }
+    }
+
+    public static func processNames() -> [Int32: String] {
+        Dictionary(SystemProbe.processes().map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// Débit entre deux relevés et ports de chaque processus, les plus actifs d'abord.
-    /// Sans droits administrateur, macOS ne montre que les ports des processus de l'utilisateur.
-    public static func apps(from old: TrafficSample, to new: TrafficSample) -> [AppTraffic] {
+    public static func apps(from old: TrafficSample, to new: TrafficSample, ports uses: [PortUse], names: [Int32: String]) -> [AppTraffic] {
         let rates = NetworkUsage.rates(from: old.totals, to: new.totals, seconds: seconds(from: old.date, to: new.date))
-        let ports = Dictionary(PortUse.parse(SystemProbe.run("/usr/sbin/lsof", ["-nP", "-w", "-i", "-F", "pcPnT"]).text).map { ($0.pid, $0) },
-                               uniquingKeysWith: { first, _ in first })
-        // Les deux outils coupent les noms longs : celui de `ps` est complet.
-        let names = Dictionary(SystemProbe.processes().map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let ports = Dictionary(uses.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
         return Set(rates.keys).union(ports.keys).map { pid in
-            AppTraffic(id: pid, name: names[pid] ?? new.totals[pid]?.name ?? ports[pid]?.command ?? "Processus \(pid)",
+            AppTraffic(id: pid, name: names[pid] ?? new.totals[pid]?.name ?? ports[pid]?.name ?? "Processus \(pid)",
                        rate: rates[pid] ?? NetworkRate(), ports: ports[pid])
         }
         .filter { $0.rate.total > 0 || $0.ports != nil }
