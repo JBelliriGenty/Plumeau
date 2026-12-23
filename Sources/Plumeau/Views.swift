@@ -221,7 +221,7 @@ struct ActivityView: View {
                 Text("Mémoire").frame(width: 90, alignment: .trailing)
                 Color.clear.frame(width: 28, height: 1)
             }
-            .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 24).padding(.vertical, 6)
+            .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 6)
             if activity.rows.isEmpty {
                 ProgressView("Lecture des processus…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -236,7 +236,7 @@ struct ActivityView: View {
             Button("Forcer à quitter", role: .destructive) { stop(process, force: true) }
             Button("Annuler", role: .cancel) {}
         } message: { _ in
-            Text("Quitter laisse l'appli proposer d'enregistrer. Forcer l'arrête aussitôt : ce qui n'est pas enregistré est perdu.")
+            Text("Quitter laisse l'appli proposer d'enregistrer. Forcer l'arrête aussitôt : ce qui n'est pas enregistré est perdu. macOS relance certains services de lui-même.")
         }
     }
 
