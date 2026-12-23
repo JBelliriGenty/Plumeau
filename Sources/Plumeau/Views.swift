@@ -115,7 +115,7 @@ struct GaugeCard: View {
             Text(value.formatted(.percent.precision(.fractionLength(0))))
                 .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
             Bar(fraction: value, color: color).frame(height: 8)
-            Text(caption).font(.callout).foregroundStyle(.secondary)
+            Text(caption).font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -140,7 +140,7 @@ struct NetworkCard: View {
                 Text(formatRate(gauges.network.received)).lineLimit(1).minimumScaleFactor(0.6)
                     .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
                 Sparkline(values: gauges.networkHistory.map(\.received), color: .sauge).frame(height: 8)
-                Text("reçus, \(formatRate(gauges.network.sent)) envoyés").font(.callout).foregroundStyle(.secondary)
+                Text("reçus, \(formatRate(gauges.network.sent)) envoyés").font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
             }
             .card()
             .contentShape(RoundedRectangle(cornerRadius: 14))
@@ -166,20 +166,38 @@ struct OverviewView: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var gauges: Gauges
 
+    private func tile(_ card: some View) -> some View { card.frame(minWidth: 185, idealWidth: 185, maxWidth: .infinity) }
+
+    private var diskCard: some View {
+        GaugeCard(title: "Disque", value: gauges.disk.fraction,
+                  caption: "\(format(gauges.disk.available)) libres sur \(format(gauges.disk.total))", color: .plume,
+                  hint: "Ouvrir la carte du disque") { model.section = .map }
+    }
+
+    private var memoryCard: some View {
+        GaugeCard(title: "Mémoire", value: gauges.memory.fraction,
+                  caption: "\(formatMemory(Int64(gauges.memory.used))) sur \(formatMemory(Int64(gauges.memory.total)))", color: .sauge,
+                  hint: "Voir les processus qui prennent le plus de mémoire") { model.showActivity(.memory) }
+    }
+
+    private var cpuCard: some View {
+        GaugeCard(title: "Processeur", value: gauges.cpu,
+                  caption: "\(ProcessInfo.processInfo.activeProcessorCount) cœurs", color: .ocre,
+                  hint: "Voir les processus qui prennent le plus de processeur") { model.showActivity(.cpu) }
+    }
+
+    private var networkCard: some View { NetworkCard(gauges: gauges) { model.section = .network } }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 14)], spacing: 14) {
-                    GaugeCard(title: "Disque", value: gauges.disk.fraction,
-                              caption: "\(format(gauges.disk.available)) libres sur \(format(gauges.disk.total))", color: .plume,
-                              hint: "Ouvrir la carte du disque") { model.section = .map }
-                    GaugeCard(title: "Mémoire", value: gauges.memory.fraction,
-                              caption: "\(formatMemory(Int64(gauges.memory.used))) sur \(formatMemory(Int64(gauges.memory.total)))", color: .sauge,
-                              hint: "Voir les processus qui prennent le plus de mémoire") { model.showActivity(.memory) }
-                    GaugeCard(title: "Processeur", value: gauges.cpu,
-                              caption: "\(ProcessInfo.processInfo.activeProcessorCount) cœurs", color: .ocre,
-                              hint: "Voir les processus qui prennent le plus de processeur") { model.showActivity(.cpu) }
-                    NetworkCard(gauges: gauges) { model.section = .network }
+                // Quatre tuiles de front, ou deux par deux dans une fenêtre étroite.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) { tile(diskCard); tile(memoryCard); tile(cpuCard); tile(networkCard) }
+                    VStack(spacing: 14) {
+                        HStack(spacing: 14) { diskCard; memoryCard }
+                        HStack(spacing: 14) { cpuCard; networkCard }
+                    }
                 }
                 HStack {
                     Button("Chercher ce qui peut partir") {

@@ -63,6 +63,14 @@ enum Snapshots {
             try? await Task.sleep(for: .seconds(2.5))
             if section == .network { try? await Task.sleep(for: .seconds(8)) }
             save(section.rawValue, folder)
+            // À la taille par défaut, puis plus haut pour voir la liste des applis.
+            if section == .overview || section == .network {
+                let window = NSApp.windows.first { !$0.title.isEmpty && $0.isVisible }, before = window?.contentView?.frame.size
+                window?.setContentSize(NSSize(width: 1080, height: section == .network ? 1100 : 700))
+                try? await Task.sleep(for: .seconds(2))
+                save(section.rawValue + "-grand", folder)
+                if let before { window?.setContentSize(before) }
+            }
             if section == .map {
                 let label = ReclaimableSpace.label(snapshots: ["com.apple.TimeMachine.essai.local"])
                 model.map.rows.append(MapRow(path: nil, name: label.name, size: 639_000_000_000, kind: .reclaimable, note: label.note))

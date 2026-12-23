@@ -569,6 +569,9 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(ports[0].summary, "Écoute : 3000, 8081 (ce Mac seulement) · Connexions : 443 (2)")
         XCTAssertEqual(ports[1].summary, "Écoute : 5353 UDP")
         XCTAssertTrue(PortUse.parse("").isEmpty)
+        // sshd ne garde que la connexion reçue, avec deux descripteurs.
+        let connection = "PTCP\nn192.168.1.2:22->192.168.1.3:64714\nTST=ESTABLISHED\n"
+        XCTAssertEqual(PortUse.parse("p9\ncsshd\nf4\n" + connection + "f5\n" + connection).first?.summary, "Connexions reçues : 22")
     }
 
     func testLatency() {

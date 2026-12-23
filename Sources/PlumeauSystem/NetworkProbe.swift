@@ -22,6 +22,8 @@ public struct ConnectionInfo: Sendable, Encodable {
     public var address: String?
     public var router: String?
     public var dns: [String] = []
+
+    public init() {}
 }
 
 public struct WiFiInfo: Sendable, Encodable {
