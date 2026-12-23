@@ -1,4 +1,5 @@
 import AppKit
+import PlumeauCore
 import PlumeauSystem
 import SwiftUI
 
