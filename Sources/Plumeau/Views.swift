@@ -219,6 +219,7 @@ struct ActivityView: View {
                 Spacer()
                 Text("Processeur").frame(width: 90, alignment: .trailing)
                 Text("Mémoire").frame(width: 90, alignment: .trailing)
+                Color.clear.frame(width: 28, height: 1)
             }
             .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 24).padding(.vertical, 6)
             if activity.rows.isEmpty {
@@ -228,6 +229,15 @@ struct ActivityView: View {
             }
         }
         .task { await activity.watch() }
+        .confirmationDialog("Arrêter « \(activity.chosen?.name ?? "") » ?",
+                            isPresented: Binding(get: { activity.chosen != nil }, set: { if !$0 { activity.chosen = nil } }),
+                            presenting: activity.chosen) { process in
+            Button("Quitter") { stop(process, force: false) }
+            Button("Forcer à quitter", role: .destructive) { stop(process, force: true) }
+            Button("Annuler", role: .cancel) {}
+        } message: { _ in
+            Text("Quitter laisse l'appli proposer d'enregistrer. Forcer l'arrête aussitôt : ce qui n'est pas enregistré est perdu.")
+        }
     }
 
     private var memory: some View {
@@ -266,9 +276,25 @@ struct ActivityView: View {
             Spacer()
             Text("\(process.cpu.formatted(.number.precision(.fractionLength(1)))) %").frame(width: 90, alignment: .trailing)
             Text(formatMemory(process.memory)).frame(width: 90, alignment: .trailing)
+            stopButton(process).frame(width: 28)
         }
         .monospacedDigit()
         .help("Processus \(process.id)")
+    }
+
+    @ViewBuilder private func stopButton(_ process: ProcessRow) -> some View {
+        if activity.stopping.contains(process.id) {
+            ProgressView().controlSize(.small)
+        } else if let reason = ProcessStopper.refusal(process) {
+            Image(systemName: "lock").foregroundStyle(.tertiary).help(reason).accessibilityLabel(reason)
+        } else {
+            Button { activity.chosen = process } label: { Image(systemName: "xmark.circle") }
+                .buttonStyle(.borderless).help("Arrêter ce processus").accessibilityLabel("Arrêter \(process.name)")
+        }
+    }
+
+    private func stop(_ process: ProcessRow, force: Bool) {
+        Task { if let text = await activity.stop(process, force: force) { model.message = text } }
     }
 }
 

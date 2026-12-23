@@ -9,7 +9,7 @@ public struct UsageError: Error, Equatable, LocalizedError {
 /// Lecture des arguments de la commande `plumeau`. Tout argument inconnu est une erreur.
 public struct CommandOptions: Equatable, Sendable {
     public enum Command: String, CaseIterable, Sendable {
-        case etat, processus, nettoyer, gros, doublons, traces, applis, desinstaller, maj, carte
+        case etat, processus, arreter, nettoyer, gros, doublons, traces, applis, desinstaller, maj, carte
         case sophos, demarrage, entretien, securite, historique, restaurer, version, aide
 
         /// Commandes qui peuvent mettre des fichiers à la corbeille.
@@ -18,7 +18,7 @@ public struct CommandOptions: Equatable, Sendable {
         var allowsAll: Bool { [.nettoyer, .doublons, .desinstaller].contains(self) }
         var arguments: ClosedRange<Int> {
             switch self {
-            case .desinstaller, .restaurer: return 1...1
+            case .desinstaller, .restaurer, .arreter: return 1...1
             case .carte, .entretien, .processus, .version, .sophos, .aide: return 0...1
             case .demarrage: return 0...2
             default: return 0...0
@@ -30,6 +30,7 @@ public struct CommandOptions: Equatable, Sendable {
     public var arguments: [String] = []
     public var apply = false
     public var all = false
+    public var force = false
     public var json = false
     public var minimumMB: Int64?
     public var only: [String] = []
@@ -45,6 +46,7 @@ public struct CommandOptions: Equatable, Sendable {
             switch argument {
             case "--appliquer": options.apply = true
             case "--tout": options.all = true
+            case "--forcer": options.force = true
             case "--json": options.json = true
             case "--min":
                 guard let text = rest.popFirst(), let value = Int64(text), (1...1_000_000).contains(value) else {
@@ -72,9 +74,10 @@ public struct CommandOptions: Equatable, Sendable {
             }
             if options.apply, options.arguments != ["vider"] { throw UsageError("--appliquer ne sert ici qu'à « sophos vider ».") }
         }
-        if !command.removes, (options.apply && command != .sophos) || options.all || !options.only.isEmpty {
+        if !command.removes, (options.apply && command != .sophos && command != .arreter) || options.all || !options.only.isEmpty {
             throw UsageError("« \(command.rawValue) » n'accepte ni --appliquer, ni --tout, ni --seulement.")
         }
+        if options.force, command != .arreter { throw UsageError("--forcer ne sert qu'à « arreter ».") }
         if options.minimumMB != nil, command != .gros, command != .doublons {
             throw UsageError("--min ne sert qu'à « gros » et « doublons ».")
         }

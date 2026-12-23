@@ -452,6 +452,11 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try CommandOptions.parse(["processus", "processeur"], currentDirectory: "/").arguments, ["processeur"])
         XCTAssertThrowsError(try CommandOptions.parse(["processus", "memoire", "x"], currentDirectory: "/"))
         XCTAssertThrowsError(try CommandOptions.parse(["processus", "--appliquer"], currentDirectory: "/"))
+        XCTAssertFalse(try CommandOptions.parse(["arreter", "42", "--forcer"], currentDirectory: "/").apply)
+        XCTAssertTrue(try CommandOptions.parse(["arreter", "42", "--appliquer"], currentDirectory: "/").apply)
+        for bad in [["arreter"], ["arreter", "42", "--tout"], ["processus", "--forcer"], ["nettoyer", "--forcer"]] {
+            XCTAssertThrowsError(try CommandOptions.parse(bad, currentDirectory: "/"))
+        }
     }
 
     // MARK: Carte du disque
@@ -481,6 +486,22 @@ final class CoreTests: XCTestCase {
     }
 
     // MARK: Cache de Sophos
+
+    func testProcessesThatMustNotBeStopped() {
+        func refused(_ path: String, pid: Int32 = 42, owner: UInt32? = 501) -> Bool {
+            ProcessGuard.refusal(pid: pid, owner: owner, path: path, user: 501, own: 7) != nil
+        }
+        XCTAssertFalse(refused("/Applications/Safari.app/Contents/MacOS/Safari"))
+        XCTAssertFalse(refused("/usr/local/bin/node"))
+        XCTAssertTrue(refused("/usr/local/bin/node", owner: 0))
+        XCTAssertTrue(refused("/usr/local/bin/node", owner: nil))
+        XCTAssertTrue(refused("/usr/local/bin/node", pid: 7))
+        XCTAssertTrue(refused("/usr/local/bin/node", pid: 1))
+        XCTAssertTrue(refused("/usr/local/bin/node", pid: -1))
+        XCTAssertTrue(refused("/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"))
+        XCTAssertTrue(refused("/Library/Ossec/bin/wazuh-agentd"))
+        XCTAssertTrue(refused("/Library/Sophos Anti-Virus/SophosUIServer.app/Contents/MacOS/SophosUIServer"))
+    }
 
     func testSophosScriptIsFixedAndGuarded() {
         for action in [SophosCache.Action.measure, .empty] {

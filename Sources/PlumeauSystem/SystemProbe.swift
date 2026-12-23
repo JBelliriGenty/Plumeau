@@ -24,8 +24,12 @@ public struct DiskState: Sendable {
 public struct ProcessRow: Identifiable, Sendable, Encodable {
     public let id: Int32
     public let name: String
+    public let path: String
     public let cpu: Double
     public let memory: Int64
+    let identity: ProcessIdentity?
+
+    enum CodingKeys: CodingKey { case id, name, cpu, memory }
 }
 
 public enum ProcessOrder: String, CaseIterable, Sendable {
@@ -139,7 +143,9 @@ public enum SystemProbe {
             guard fields.count == 4, let pid = Int32(fields[0]),
                   let cpu = Double(fields[1].replacingOccurrences(of: ",", with: ".")),
                   let rss = Int64(fields[2]) else { return nil }
-            return ProcessRow(id: pid, name: (String(fields[3]) as NSString).lastPathComponent, cpu: cpu, memory: rss * 1024)
+            let path = String(fields[3])
+            return ProcessRow(id: pid, name: (path as NSString).lastPathComponent, path: path, cpu: cpu, memory: rss * 1024,
+                              identity: ProcessIdentity.read(pid))
         }
         .sorted { $0.memory > $1.memory }
     }

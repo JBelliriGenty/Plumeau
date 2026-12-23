@@ -7,6 +7,7 @@ plumeau : nettoyage du Mac depuis le terminal
 
   etat                       disque, mémoire et processus les plus lourds
   processus [memoire|processeur]  processus les plus gourmands
+  arreter NUMERO [--forcer]  quitter un processus, avec --appliquer
   nettoyer                   caches, journaux, fichiers de développement
   gros [--min Mo]            gros fichiers (100 Mo par défaut)
   doublons [--min Mo]        fichiers identiques (1 Mo par défaut)
@@ -29,6 +30,7 @@ ce qui partirait. Avec --appliquer, tout va à la corbeille ; rien n'est effacé
   --appliquer                mettre à la corbeille
   --seulement CHEMIN         ne prendre que ce fichier (option répétable)
   --tout                     prendre aussi ce qui n'est pas coché d'office
+  --forcer                   arrêter sans laisser enregistrer (seulement pour « arreter »)
   --json                     sortie pour un script
 """
 
@@ -136,6 +138,24 @@ func run(_ options: CommandOptions) async throws -> Int32 {
                 let cpu = String(format: "%.1f", locale: Locale(identifier: "fr_FR"), row.cpu)
                 print("\(column(formatMemory(row.memory)))  \(column(cpu + " %"))  \(safe(row.name)) (\(row.id))")
             }
+        }
+
+    case .arreter:
+        guard let pid = Int32(options.arguments[0]), let row = SystemProbe.processes().first(where: { $0.id == pid }) else {
+            throw UsageError("Aucun processus ne porte ce numéro : \(options.arguments[0])")
+        }
+        let title = "\(safe(row.name)) (\(row.id))"
+        if let reason = ProcessStopper.refusal(row) { throw UsageError("\(title) : \(reason)") }
+        guard options.apply else {
+            print("\(title) serait \(options.force ? "arrêté de force" : "quitté"). Ajoutez --appliquer pour le faire.")
+            break
+        }
+        switch await ProcessStopper.stop(row, force: options.force) {
+        case .stopped: print("\(title) est arrêté.")
+        case .stillRunning:
+            print("\(title) tourne encore. Il attend peut-être une réponse, sinon ajoutez --forcer.")
+            return 1
+        case .refused(let reason): throw UsageError("\(title) : \(reason)")
         }
 
     case .nettoyer:

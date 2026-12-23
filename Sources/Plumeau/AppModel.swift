@@ -90,6 +90,21 @@ final class Gauges: ObservableObject {
 @MainActor
 final class Activity: ObservableObject {
     @Published private(set) var rows: [ProcessRow] = []
+    @Published var chosen: ProcessRow?
+    @Published private(set) var stopping: Set<Int32> = []
+
+    /// Rend un message seulement si le processus tourne encore.
+    func stop(_ row: ProcessRow, force: Bool) async -> String? {
+        guard stopping.insert(row.id).inserted else { return nil }
+        defer { stopping.remove(row.id) }
+        let outcome = await ProcessStopper.stop(row, force: force)
+        rows = await Task.detached { SystemProbe.processes() }.value
+        switch outcome {
+        case .stopped: return nil
+        case .stillRunning: return "« \(row.name) » tourne encore. Il attend peut-être une réponse de votre part, par exemple pour enregistrer un document."
+        case .refused(let reason): return "« \(row.name) » n'a pas été arrêté. \(reason)"
+        }
+    }
 
     func watch() async {
         while !Task.isCancelled {

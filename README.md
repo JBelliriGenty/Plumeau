@@ -27,6 +27,8 @@ and a [Wazuh](https://wazuh.com) agent are on.
   can grow to hundreds of gigabytes. Plumeau measures it, then empties it for good if you confirm, following
   [Sophos's own instructions](https://support.home.sophos.com/hc/en-us/articles/360000129706-Sophos-Home-Known-Issues).
   macOS asks for the password; Plumeau never sees it. If Sophos protects the folder, Plumeau stops.
+- The activity screen can stop a process after you confirm. It refuses what the session needs, security tools, and
+  anything that belongs to macOS or to another account.
 - It uses the network for two things. Once a day it asks GitHub whether a newer Plumeau exists, which you can turn
   off. When you look for app updates, Apple's App Store lookup gets the identifiers of your App Store apps, and
   each other app's own update feed is read.
