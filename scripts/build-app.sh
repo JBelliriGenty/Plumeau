@@ -22,6 +22,8 @@ for size in 16 32 128 256 512; do
   sips -z $size $size Resources/icone.png --out "$ICONS/icon_${size}x${size}.png" >/dev/null
   sips -z $((size * 2)) $((size * 2)) Resources/icone.png --out "$ICONS/icon_${size}x${size}@2x.png" >/dev/null
 done
+# Avec ces deux tailles, macOS 27 pose l'icône sur une plaque grise quand l'écran n'est pas Retina.
+rm "$ICONS/icon_16x16.png" "$ICONS/icon_32x32.png"
 iconutil -c icns "$ICONS" -o "$APP/Contents/Resources/Plumeau.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
