@@ -20,7 +20,7 @@ public struct PortUse: Equatable, Sendable, Encodable {
     public static func parse(_ text: String) -> [PortUse] {
         var found: [PortUse] = [], ports: [Int: Bool] = [:], udpPorts: [Int: Bool] = [:]
         // Une même connexion peut avoir plusieurs descripteurs : l'adresse complète la compte une fois.
-        var pairs: [String: (local: Int, remote: Int)] = [:]
+        var pairs: [String: (local: Int, remote: Int, udp: Bool)] = [:]
         var name: String?, udp = false, state = ""
 
         func closeFile() {
@@ -29,7 +29,7 @@ public struct PortUse: Equatable, Sendable, Encodable {
             if let arrow = name.range(of: "->") {
                 guard udp || state == "ESTABLISHED", let local = split(name[..<arrow.lowerBound])?.port,
                       let remote = split(name[arrow.upperBound...])?.port else { return }
-                pairs[name + (udp ? " UDP" : "")] = (local, remote)
+                pairs[name + (udp ? " UDP" : "")] = (local, remote, udp)
             } else if udp || state == "LISTEN", let (host, port) = split(name[...]) {
                 let local = ["127.0.0.1", "[::1]", "localhost"].contains(host)
                 // Ouvert à la fois en local et sur le réseau : c'est le réseau qui compte.
@@ -41,9 +41,9 @@ public struct PortUse: Equatable, Sendable, Encodable {
             guard !found.isEmpty else { return }
             found[found.count - 1].listening = ports.sorted { $0.key < $1.key }.map { Listening(port: $0.key, udp: false, localOnly: $0.value) }
                 + udpPorts.sorted { $0.key < $1.key }.map { Listening(port: $0.key, udp: true, localOnly: $0.value) }
-            for (local, remote) in pairs.values {
-                // Les ports à partir de 49152 sont provisoires : ils désignent le client, pas le service.
-                if ports[local] != nil || udpPorts[local] != nil || (local < 49152 && remote >= 49152) {
+            for (local, remote, udp) in pairs.values {
+                // macOS ouvre ses connexions depuis un port provisoire, à partir de 49152 : plus bas, elle est reçue.
+                if ports[local] != nil || udpPorts[local] != nil || (local < 49152 && (!udp || remote >= 49152)) {
                     found[found.count - 1].incoming[local, default: 0] += 1
                 } else {
                     found[found.count - 1].connections[remote, default: 0] += 1

@@ -271,7 +271,7 @@ struct Sparkline: View {
             if let first = points.first, let last = points.last {
                 Path { path in
                     path.move(to: CGPoint(x: first.x, y: proxy.size.height))
-                    path.addLines(points)
+                    points.forEach { path.addLine(to: $0) }
                     path.addLine(to: CGPoint(x: last.x, y: proxy.size.height))
                 }
                 .fill(color.opacity(0.18))

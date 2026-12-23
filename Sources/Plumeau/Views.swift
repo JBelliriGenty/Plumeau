@@ -115,7 +115,7 @@ struct GaugeCard: View {
             Text(value.formatted(.percent.precision(.fractionLength(0))))
                 .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
             Bar(fraction: value, color: color).frame(height: 8)
-            Text(caption).font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+            Text(caption).font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(height: 16)
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -140,7 +140,7 @@ struct NetworkCard: View {
                 Text(formatRate(gauges.network.received)).lineLimit(1).minimumScaleFactor(0.6)
                     .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
                 Sparkline(values: gauges.networkHistory.map(\.received), color: .sauge).frame(height: 8)
-                Text("reçus, \(formatRate(gauges.network.sent)) envoyés").font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                Text("reçus, \(formatRate(gauges.network.sent)) envoyés").font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7).frame(height: 16)
             }
             .card()
             .contentShape(RoundedRectangle(cornerRadius: 14))
