@@ -15,9 +15,11 @@ public struct MemoryState: Sendable {
 }
 
 public struct DiskState: Sendable {
-    public init(total: Int64 = 0, available: Int64 = 0) { self.total = total; self.available = available }
+    public init() {}
     public var total: Int64 = 0
+    /// Comme dans le Finder : comprend ce que macOS effacera seul si la place manque.
     public var available: Int64 = 0
+    public var reclaimable: Int64 = 0
     public var fraction: Double { total > 0 ? Double(total - available) / Double(total) : 0 }
 }
 
@@ -33,10 +35,21 @@ public struct ProcessRow: Identifiable, Sendable, Encodable {
 }
 
 public enum ProcessOrder: String, CaseIterable, Sendable {
-    case memory = "memoire", cpu = "processeur"
+    case memory = "memoire", cpu = "processeur", name = "nom"
 
-    public func sort(_ rows: [ProcessRow]) -> [ProcessRow] {
+    /// Les plus gros d'abord, ou l'ordre alphabétique. `reversed` inverse la liste.
+    public func sort(_ rows: [ProcessRow], reversed: Bool = false) -> [ProcessRow] {
+        let sorted = sort(rows)
+        return reversed ? sorted.reversed() : sorted
+    }
+
+    private func sort(_ rows: [ProcessRow]) -> [ProcessRow] {
         switch self {
+        case .name:
+            return rows.sorted {
+                let order = $0.name.localizedStandardCompare($1.name)
+                return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+            }
         case .memory: return rows.sorted { ($0.memory, $0.cpu, $1.id) > ($1.memory, $1.cpu, $0.id) }
         case .cpu: return rows.sorted { ($0.cpu, $0.memory, $1.id) > ($1.cpu, $1.memory, $0.id) }
         }
@@ -96,10 +109,13 @@ public enum SystemProbe {
     }
 
     public static func disk() -> DiskState {
-        let keys: Set<URLResourceKey> = [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey]
+        let keys: Set<URLResourceKey> = [.volumeTotalCapacityKey, .volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey]
         guard let values = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: keys) else { return DiskState() }
-        return DiskState(total: Int64(values.volumeTotalCapacity ?? 0),
-                         available: values.volumeAvailableCapacityForImportantUsage ?? 0)
+        var state = DiskState()
+        state.total = Int64(values.volumeTotalCapacity ?? 0)
+        state.available = values.volumeAvailableCapacityForImportantUsage ?? 0
+        if let free = values.volumeAvailableCapacity { state.reclaimable = max(0, state.available - Int64(free)) }
+        return state
     }
 
     /// Applis ouvertes. La liste des processus complète celle de macOS, qui peut être vide

@@ -70,6 +70,14 @@ enum Snapshots {
             }
             try? await Task.sleep(for: .seconds(2.5))
             save(section.rawValue, folder)
+            if section == .activity {
+                model.sortActivity(by: .name)
+                try? await Task.sleep(for: .seconds(2))
+                save("activity-nom", folder)
+                model.sortActivity(by: .cpu)
+                try? await Task.sleep(for: .seconds(2))
+                save("activity-processeur", folder)
+            }
             // Les encadrés dépendent du Mac : les afficher de force pour voir s'ils cassent l'écran.
             if section == .junk || section == .privacy {
                 model.sophosPresent = true

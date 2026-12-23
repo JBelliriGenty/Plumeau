@@ -479,6 +479,13 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(VolumeUsage.parse(Data("x".utf8), device: "disk3s5"))
     }
 
+    func testReclaimableSpaceIsNotCalledUnknown() {
+        XCTAssertTrue(VolumeUsage.split(hidden: 645, reclaimable: 639) == (639, 6))
+        XCTAssertTrue(VolumeUsage.split(hidden: 5, reclaimable: 639) == (5, 0))
+        XCTAssertTrue(VolumeUsage.split(hidden: 645, reclaimable: -1) == (0, 645))
+        XCTAssertTrue(VolumeUsage.split(hidden: -3, reclaimable: 4) == (0, 0))
+    }
+
     func testUnreadableHintNamesOnlyKnownFolders() {
         XCTAssertTrue(UnreadableHint.note(for: ["/private/x", "/Library/Caches/com.sophos.cg"]).contains("Sophos"))
         XCTAssertFalse(UnreadableHint.note(for: ["/Library/Caches/com.sophos.cgx"]).contains("Sophos"))

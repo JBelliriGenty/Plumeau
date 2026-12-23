@@ -3,7 +3,7 @@ import Foundation
 import PlumeauCore
 
 public struct MapRow: Identifiable, Sendable, Encodable {
-    public enum Kind: String, Sendable, Encodable { case folder, file, other }
+    public enum Kind: String, Sendable, Encodable { case folder, file, other, reclaimable }
     public var id: String { path ?? name }
     /// Absent pour ce qui n'est pas un dossier, comme la mémoire d'échange.
     public let path: String?
@@ -17,6 +17,8 @@ public struct DiskMap: Sendable {
     public var rows: [MapRow] = []
     /// Dossiers que macOS n'a pas laissé lire : leur taille n'est pas comptée.
     public var unreadable: [String] = []
+    /// Place vraiment occupée : ce que macOS peut reprendre seul compte comme libre, comme dans l'Aperçu et le Finder.
+    public var used: Int64 { rows.filter { $0.kind != .reclaimable }.reduce(0) { $0 + $1.size } }
     public init() {}
 
     /// Contenu du disque pour « / », sinon d'un dossier. Lecture seule, un résultat partiel après chaque élément.
@@ -44,10 +46,14 @@ public struct DiskMap: Sendable {
         }
         if wholeDisk, let volumes = volumes() {
             for volume in volumes.others { map.add(MapRow(path: nil, name: volume.name, size: volume.size, kind: .other)) }
-            let hidden = volumes.data - counted
-            if hidden > 0 {
-                map.add(MapRow(path: nil, name: "Non attribué", size: hidden, kind: .other,
+            let rest = VolumeUsage.split(hidden: volumes.data - counted, reclaimable: SystemProbe.disk().reclaimable)
+            if rest.unknown > 0 {
+                map.add(MapRow(path: nil, name: "Non attribué", size: rest.unknown, kind: .other,
                                note: UnreadableHint.note(for: map.unreadable)))
+            }
+            if rest.reclaimable > 0 {
+                map.add(MapRow(path: nil, name: "Libérable par macOS", size: rest.reclaimable, kind: .reclaimable,
+                               note: "Instantanés Time Machine et caches, déjà comptés comme libres"))
             }
         }
         return map
@@ -55,7 +61,7 @@ public struct DiskMap: Sendable {
 
     private mutating func add(_ row: MapRow) {
         rows.append(row)
-        rows.sort { $0.size > $1.size }
+        rows.sort { $0.kind == $1.kind || ($0.kind != .reclaimable && $1.kind != .reclaimable) ? $0.size > $1.size : $1.kind == .reclaimable }
     }
 
     private static func volumes() -> VolumeUsage? {

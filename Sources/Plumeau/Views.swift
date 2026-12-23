@@ -204,28 +204,30 @@ struct ActivityView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
-                Picker("Trier par", selection: $model.activityOrder) {
-                    Text("Mémoire").tag(ProcessOrder.memory)
-                    Text("Processeur").tag(ProcessOrder.cpu)
+                HStack(spacing: 10) {
+                    Text("Mémoire").foregroundStyle(model.activityShowsCPU ? .secondary : .primary)
+                    Toggle("Afficher le processeur", isOn: Binding(
+                        get: { model.activityShowsCPU }, set: { model.sortActivity(by: $0 ? .cpu : .memory) }))
+                        .toggleStyle(.switch).labelsHidden()
+                    Text("Processeur").foregroundStyle(model.activityShowsCPU ? .primary : .secondary)
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 260)
-                if model.activityOrder == .memory { memory } else { processor }
+                if model.activityShowsCPU { processor } else { memory }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             Divider()
             HStack {
-                Text("Processus")
+                heading("Processus", .name)
                 Spacer()
-                Text("Processeur").frame(width: 90, alignment: .trailing)
-                Text("Mémoire").frame(width: 90, alignment: .trailing)
+                heading("Processeur", .cpu).frame(width: 90, alignment: .trailing)
+                heading("Mémoire", .memory).frame(width: 90, alignment: .trailing)
                 Color.clear.frame(width: 28, height: 1)
             }
             .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 6)
             if activity.rows.isEmpty {
                 ProgressView("Lecture des processus…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(model.activityOrder.sort(activity.rows).prefix(100)) { row($0) }
+                List(model.activityOrder.sort(activity.rows, reversed: model.activityReversed)) { row($0) }
             }
         }
         .task { await activity.watch() }
@@ -238,6 +240,23 @@ struct ActivityView: View {
         } message: { _ in
             Text("Quitter laisse l'appli proposer d'enregistrer. Forcer l'arrête aussitôt : ce qui n'est pas enregistré est perdu. macOS relance certains services de lui-même.")
         }
+    }
+
+    /// Un premier clic trie par cette colonne, un second inverse l'ordre.
+    private func heading(_ title: String, _ order: ProcessOrder) -> some View {
+        let active = model.activityOrder == order
+        let up = (order == .name) != model.activityReversed
+        return Button { model.sortActivity(by: order, reversed: active && !model.activityReversed) } label: {
+            HStack(spacing: 3) {
+                Text(title).fontWeight(active ? .semibold : .regular)
+                if active { Image(systemName: up ? "chevron.up" : "chevron.down").imageScale(.small) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Trier par cette colonne")
+        .accessibilityLabel("Trier par \(title)")
+        .accessibilityValue(active ? (up ? "ordre croissant" : "ordre décroissant") : "")
     }
 
     private var memory: some View {
@@ -634,7 +653,7 @@ struct MapView: View {
     }
 
     var body: some View {
-        let largest = Double(model.map.rows.first?.size ?? 1)
+        let largest = Double(max(1, model.map.rows.first { $0.kind != .reclaimable }?.size ?? 1))
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Button { model.loadMap((model.mapPath as NSString).deletingLastPathComponent) } label: {
@@ -649,7 +668,7 @@ struct MapView: View {
                 } else {
                     Button("Actualiser") { model.loadMap(model.mapPath, again: true) }
                 }
-                Text(format(model.map.rows.reduce(0) { $0 + $1.size })).monospacedDigit()
+                Text("\(format(model.map.used)) occupés").monospacedDigit()
             }
             .padding(16)
             if !model.map.unreadable.isEmpty { unreadable }
@@ -671,10 +690,15 @@ struct MapView: View {
                 .foregroundStyle(.secondary).frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.name).lineLimit(1)
-                if let note = row.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                if let note = row.note, row.kind != .reclaimable { Text(note).font(.caption).foregroundStyle(.secondary) }
             }
             .frame(width: 220, alignment: .leading)
-            Bar(fraction: Double(row.size) / largest, color: row.kind == .other ? .ocre : .plume).frame(height: 10)
+            if row.kind == .reclaimable {
+                Text(row.note ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Spacer()
+            } else {
+                Bar(fraction: Double(row.size) / largest, color: row.kind == .other ? .ocre : .plume).frame(height: 10)
+            }
             Text(format(row.size)).monospacedDigit().frame(width: 90, alignment: .trailing)
         }
         .contentShape(Rectangle())

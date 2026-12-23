@@ -128,7 +128,10 @@ final class AppModel: ObservableObject {
 
     let gauges = Gauges()
     @Published var processes: [ProcessRow] = []
-    @Published var activityOrder = ProcessOrder.memory
+    @Published private(set) var activityOrder = ProcessOrder.memory
+    @Published private(set) var activityReversed = false
+    /// Jauge affichée au-dessus de la liste. Un tri par nom la laisse en place.
+    @Published private(set) var activityShowsCPU = false
 
     @Published var junk: [CleanItem] = []
     @Published var junkScanned = false
@@ -157,6 +160,8 @@ final class AppModel: ObservableObject {
     @Published var map = DiskMap()
     /// Dossiers déjà mesurés, pour remonter sans tout recalculer.
     private var mapCache: [String: DiskMap] = [:]
+    /// Place libre au moment du calcul : si elle a changé, la carte est périmée.
+    private var mapAvailable: Int64?
     private var mapTask: Task<Void, Never>?
 
     @Published var release: PlumeauRelease?
@@ -189,7 +194,11 @@ final class AppModel: ObservableObject {
             self.agents = await agents
             if section == .startup { snapshots = await Task.detached { Maintenance.localSnapshots() }.value }
         case .apps: await loadApps()
-        case .map: if map.rows.isEmpty, !busy.contains(.map) { loadMap(mapPath) }
+        case .map:
+            guard !busy.contains(.map) else { return }
+            let available = await Task.detached { SystemProbe.disk().available }.value
+            let stale = mapAvailable.map { abs($0 - available) > 1_000_000_000 } ?? true
+            if !busy.contains(.map), map.rows.isEmpty || stale { loadMap(mapPath, again: stale) }
         case .security: checks = await Task.detached { SystemProbe.securityChecks() }.value
         case .history: history = journal.entries()
         case .junk: sophosPresent = SophosCleaner.isPresent
@@ -198,8 +207,14 @@ final class AppModel: ObservableObject {
     }
 
     func showActivity(_ order: ProcessOrder) {
-        activityOrder = order
+        sortActivity(by: order)
         section = .activity
+    }
+
+    func sortActivity(by order: ProcessOrder, reversed: Bool = false) {
+        activityOrder = order
+        activityReversed = reversed
+        if order != .name { activityShowsCPU = order == .cpu }
     }
 
     // MARK: Mise à jour de Plumeau
@@ -363,6 +378,7 @@ final class AppModel: ObservableObject {
         busy.insert(.map)
         mapTask = Task {
             let (partial, feed) = AsyncStream.makeStream(of: DiskMap.self, bufferingPolicy: .bufferingNewest(1))
+            if mapCache.isEmpty { mapAvailable = await Task.detached { SystemProbe.disk().available }.value }
             let work = Task.detached { () -> DiskMap in
                 defer { feed.finish() }
                 return DiskMap.scan(path) { feed.yield($0) }

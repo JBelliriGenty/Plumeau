@@ -6,6 +6,12 @@ public struct VolumeUsage: Equatable, Sendable {
     public let data: Int64
     public let others: [Volume]
 
+    /// Sépare ce que les dossiers n'expliquent pas : d'abord la place que macOS libérera seul, puis le reste, inconnu.
+    public static func split(hidden: Int64, reclaimable: Int64) -> (reclaimable: Int64, unknown: Int64) {
+        let hidden = max(0, hidden), known = min(hidden, max(0, reclaimable))
+        return (known, hidden - known)
+    }
+
     /// Lit la sortie de `diskutil apfs list -plist`. `device` est celui du volume Data, par exemple « disk3s5 ».
     public static func parse(_ plist: Data, device: String) -> VolumeUsage? {
         guard let root = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any],
