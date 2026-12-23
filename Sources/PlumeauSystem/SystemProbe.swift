@@ -160,6 +160,8 @@ public enum SystemProbe {
                   let cpu = Double(fields[1].replacingOccurrences(of: ",", with: ".")),
                   let rss = Int64(fields[2]) else { return nil }
             let path = String(fields[3])
+            // Processus terminé, que son parent n'a pas encore relevé.
+            if path == "<defunct>" { return nil }
             return ProcessRow(id: pid, name: (path as NSString).lastPathComponent, path: path, cpu: cpu, memory: rss * 1024,
                               identity: ProcessIdentity.read(pid))
         }
