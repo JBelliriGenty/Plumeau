@@ -11,6 +11,10 @@ public struct MapRow: Identifiable, Sendable, Encodable {
     public let size: Int64
     public let kind: Kind
     public var note: String?
+
+    public init(path: String?, name: String, size: Int64, kind: Kind, note: String? = nil) {
+        self.path = path; self.name = name; self.size = size; self.kind = kind; self.note = note
+    }
 }
 
 public struct DiskMap: Sendable {
@@ -52,8 +56,8 @@ public struct DiskMap: Sendable {
                                note: UnreadableHint.note(for: map.unreadable, size: rest.unknown)))
             }
             if rest.reclaimable > 0 {
-                map.add(MapRow(path: nil, name: "Libérable par macOS", size: rest.reclaimable, kind: .reclaimable,
-                               note: "Instantanés Time Machine et caches, déjà comptés comme libres"))
+                let label = ReclaimableSpace.label(snapshots: Maintenance.localSnapshots())
+                map.add(MapRow(path: nil, name: label.name, size: rest.reclaimable, kind: .reclaimable, note: label.note))
             }
         }
         return map

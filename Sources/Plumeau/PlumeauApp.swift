@@ -70,6 +70,12 @@ enum Snapshots {
             }
             try? await Task.sleep(for: .seconds(2.5))
             save(section.rawValue, folder)
+            if section == .map {
+                let label = ReclaimableSpace.label(snapshots: ["com.apple.TimeMachine.essai.local"])
+                model.map.rows.append(MapRow(path: nil, name: label.name, size: 639_000_000_000, kind: .reclaimable, note: label.note))
+                try? await Task.sleep(for: .seconds(2))
+                save("map-time-machine", folder)
+            }
             if section == .activity {
                 model.sortActivity(by: .name)
                 try? await Task.sleep(for: .seconds(2))

@@ -694,7 +694,7 @@ struct MapView: View {
             }
             .frame(width: 220, alignment: .leading)
             if row.kind == .reclaimable {
-                Text(row.note ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(row.note ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(3)
                 Spacer()
             } else {
                 Bar(fraction: Double(row.size) / largest, color: row.kind == .other ? .ocre : .plume).frame(height: 10)

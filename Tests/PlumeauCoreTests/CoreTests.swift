@@ -486,6 +486,14 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(VolumeUsage.split(hidden: -3, reclaimable: 4) == (0, 0))
     }
 
+    func testTimeMachineIsNamedOnlyWhenItKeepsSnapshots() {
+        let full = "com.apple.TimeMachine.2026-12-22-154122.local"
+        let emptied = "com.apple.TimeMachine.2026-12-21-224935.local (dataless)"
+        XCTAssertEqual(ReclaimableSpace.label(snapshots: [emptied, full]).name, "Time Machine local")
+        XCTAssertEqual(ReclaimableSpace.label(snapshots: [emptied]).name, "Libérable par macOS")
+        XCTAssertEqual(ReclaimableSpace.label(snapshots: []).name, "Libérable par macOS")
+    }
+
     func testUnreadableHintNamesOnlyKnownFolders() {
         XCTAssertTrue(UnreadableHint.note(for: ["/private/x", "/Library/Caches/com.sophos.cg"], size: 600_000_000_000).contains("Sophos"))
         XCTAssertFalse(UnreadableHint.note(for: ["/Library/Caches/com.sophos.cg"], size: 6_000_000_000).contains("Sophos"))
