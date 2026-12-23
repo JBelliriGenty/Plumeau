@@ -183,7 +183,7 @@ struct NetworkView: View {
                 .help("Mesurée par un ping vers \(NetworkProbe.internetTarget), un serveur public de Cloudflare, tant que cet écran est ouvert.")
             if let latency = monitor.routerLatency, latency.milliseconds == nil {
                 Text("Si macOS a demandé l'accès au réseau local, acceptez-le : Réglages Système, Confidentialité et sécurité, Réseau local. Certains routeurs ne répondent jamais à cette mesure.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .card()
