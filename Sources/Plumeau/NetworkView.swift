@@ -180,6 +180,10 @@ struct NetworkView: View {
             line("Serveurs DNS", monitor.connection.dns.isEmpty ? nil : monitor.connection.dns.prefix(3).joined(separator: "\n"))
             line("Latence du routeur", text(monitor.routerLatency), color(monitor.routerLatency, good: 10, fair: 40))
             line("Latence d'Internet", text(monitor.internetLatency), color(monitor.internetLatency, good: 50, fair: 120))
+            if let latency = monitor.routerLatency, latency.milliseconds == nil {
+                Text("Si macOS a demandé l'accès au réseau local, acceptez-le : Réglages Système, Confidentialité et sécurité, Réseau local. Certains routeurs ne répondent jamais à cette mesure.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
                 .help("Mesurée par un ping vers \(NetworkProbe.internetTarget), un serveur public de Cloudflare, tant que cet écran est ouvert.")
         }
         .card()

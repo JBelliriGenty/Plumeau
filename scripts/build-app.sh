@@ -43,6 +43,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSDesktopFolderUsageDescription</key><string>Pour chercher les gros fichiers et mesurer la place occupée.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>Pour chercher les gros fichiers et mesurer la place occupée.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>Pour chercher les gros fichiers et mesurer la place occupée.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Plumeau mesure le temps de réponse de votre routeur. Il ne contacte aucun autre appareil de votre réseau.</string>
   <key>NSLocationUsageDescription</key><string>macOS l'exige pour afficher le nom de votre Wi-Fi. Plumeau ne lit pas votre position.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>macOS l'exige pour afficher le nom de votre Wi-Fi. Plumeau ne lit pas votre position.</string>
 </dict></plist>
