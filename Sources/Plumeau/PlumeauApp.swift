@@ -6,6 +6,7 @@ import SwiftUI
 @main
 struct PlumeauApp: App {
     @StateObject private var model = AppModel()
+    @StateObject private var menuBar = MenuBarSettings()
 
     var body: some Scene {
         Window("Plumeau", id: "main") {
@@ -20,20 +21,10 @@ struct PlumeauApp: App {
         .defaultSize(width: 1080, height: 700)
 
         MenuBarExtra {
-            MenuGauges(gauges: model.gauges)
-            Divider()
-            OpenWindowButton()
-            Button("Quitter Plumeau") { NSApp.terminate(nil) }
-        } label: { Image(systemName: "wind") }
-    }
-}
+            MenuContent(gauges: model.gauges, settings: menuBar)
+        } label: { MenuBarLabel(gauges: model.gauges, settings: menuBar) }
 
-struct MenuGauges: View {
-    @ObservedObject var gauges: Gauges
-    var body: some View {
-        Text("Disque : \(format(gauges.disk.available)) libres")
-        Text("Mémoire : \(gauges.memory.fraction.formatted(.percent.precision(.fractionLength(0))))")
-        Text("Processeur : \(gauges.cpu.formatted(.percent.precision(.fractionLength(0))))")
+        Settings { SettingsView(settings: menuBar) }
     }
 }
 
@@ -70,6 +61,7 @@ enum Snapshots {
             default: break
             }
             try? await Task.sleep(for: .seconds(2.5))
+            if section == .network { try? await Task.sleep(for: .seconds(8)) }
             save(section.rawValue, folder)
             if section == .map {
                 let label = ReclaimableSpace.label(snapshots: ["com.apple.TimeMachine.essai.local"])
@@ -94,6 +86,9 @@ enum Snapshots {
                 save(section.rawValue + "-encadre", folder)
                 model.safariHidden = false
             }
+        }
+        if let strip = MenuBarLabel.image(model.gauges, Set(MenuItemKind.allCases))?.tiffRepresentation {
+            try? NSBitmapImageRep(data: strip)?.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/barre-des-menus.png"))
         }
         // Un cycle complet sur le faux dossier personnel : nettoyer, puis tout remettre en place.
         await model.clean(model.junk, in: .junk)

@@ -29,7 +29,10 @@ and a [Wazuh](https://wazuh.com) agent are on.
   macOS asks for the password; Plumeau never sees it. If Sophos protects the folder, Plumeau stops.
 - The activity screen can stop a process after you confirm. It refuses what the session needs, security tools, and
   anything that belongs to macOS or to another account.
-- It uses the network for two things. Once a day it asks GitHub whether a newer Plumeau exists, which you can turn
+- The network screen reads speeds, ports and Wi-Fi details on the Mac itself. While it is open, it also pings your
+  router and `1.1.1.1` to measure latency. macOS shares the Wi-Fi name only with apps allowed to use location;
+  Plumeau asks if you click, and never reads your position.
+- Otherwise, it uses the network for two things. Once a day it asks GitHub whether a newer Plumeau exists, which you can turn
   off. When you look for app updates, Apple's App Store lookup gets the identifiers of your App Store apps, and
   each other app's own update feed is read.
 - A Plumeau update is installed only when you click. The archive must come from this repository's releases and

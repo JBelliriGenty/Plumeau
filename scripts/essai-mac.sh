@@ -36,7 +36,7 @@ diff "$OUT/avant.txt" "$OUT/apres.txt" && echo "IDENTIQUE après restauration"
 export PLUMEAU_HOME="$H"
 CLI="$(swift build --show-bin-path)/PlumeauCLI"
 refuse() { if "$CLI" "$@" >/dev/null 2>&1; then echo "ERREUR, aurait dû être refusé : $*"; exit 1; fi; }
-for command in "carte" etat processus "processus processeur" nettoyer gros doublons traces applis "desinstaller Atelier" historique; do
+for command in "carte" etat processus "processus processeur" reseau nettoyer gros doublons traces applis "desinstaller Atelier" historique; do
   echo "--- plumeau $command"; "$CLI" $command
 done
 test -e "$L/Caches/com.exemple.photo" && echo "SANS --appliquer : rien n'a bougé"

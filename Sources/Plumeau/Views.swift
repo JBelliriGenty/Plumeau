@@ -68,6 +68,7 @@ struct RootView: View {
         case .apps: AppsView()
         case .map: MapView()
         case .activity: ActivityView(gauges: model.gauges)
+        case .network: NetworkView(gauges: model.gauges)
         case .startup: StartupView()
         case .security: SecurityView()
         case .history: HistoryView()
@@ -124,6 +125,31 @@ struct GaugeCard: View {
     }
 }
 
+struct NetworkCard: View {
+    @ObservedObject var gauges: Gauges
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Réseau").font(.headline)
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+                Text(formatRate(gauges.network.received)).lineLimit(1).minimumScaleFactor(0.6)
+                    .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
+                Sparkline(values: gauges.networkHistory.map(\.received), color: .sauge).frame(height: 8)
+                Text("reçus, \(formatRate(gauges.network.sent)) envoyés").font(.callout).foregroundStyle(.secondary)
+            }
+            .card()
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+            .accessibilityElement(children: .combine)
+        }
+        .buttonStyle(.plain).help("Voir le détail du réseau")
+    }
+}
+
 struct Bar: View {
     let fraction: Double, color: Color
     var body: some View {
@@ -143,7 +169,7 @@ struct OverviewView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                HStack(spacing: 14) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 14)], spacing: 14) {
                     GaugeCard(title: "Disque", value: gauges.disk.fraction,
                               caption: "\(format(gauges.disk.available)) libres sur \(format(gauges.disk.total))", color: .plume,
                               hint: "Ouvrir la carte du disque") { model.section = .map }
@@ -153,6 +179,7 @@ struct OverviewView: View {
                     GaugeCard(title: "Processeur", value: gauges.cpu,
                               caption: "\(ProcessInfo.processInfo.activeProcessorCount) cœurs", color: .ocre,
                               hint: "Voir les processus qui prennent le plus de processeur") { model.showActivity(.cpu) }
+                    NetworkCard(gauges: gauges) { model.section = .network }
                 }
                 HStack {
                     Button("Chercher ce qui peut partir") {
@@ -189,6 +216,40 @@ struct ProcessList: View {
             .monospacedDigit()
             if divided { Divider() }
         }
+    }
+}
+
+/// Titre de colonne cliquable.
+struct ColumnHeading: View {
+    let title: String, active: Bool, up: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Text(title).fontWeight(active ? .semibold : .regular)
+                if active { Image(systemName: up ? "chevron.up" : "chevron.down").imageScale(.small) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Trier par cette colonne")
+        .accessibilityLabel("Trier par \(title)")
+        .accessibilityValue(active ? (up ? "ordre croissant" : "ordre décroissant") : "")
+    }
+}
+
+struct ProcessIcon: View {
+    let pid: Int32
+    var body: some View {
+        Group {
+            if let icon = NSRunningApplication(processIdentifier: pid)?.icon {
+                Image(nsImage: icon).resizable()
+            } else {
+                Image(systemName: "gearshape").foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 20, height: 20)
     }
 }
 
@@ -245,18 +306,9 @@ struct ActivityView: View {
     /// Un premier clic trie par cette colonne, un second inverse l'ordre.
     private func heading(_ title: String, _ order: ProcessOrder) -> some View {
         let active = model.activityOrder == order
-        let up = (order == .name) != model.activityReversed
-        return Button { model.sortActivity(by: order, reversed: active && !model.activityReversed) } label: {
-            HStack(spacing: 3) {
-                Text(title).fontWeight(active ? .semibold : .regular)
-                if active { Image(systemName: up ? "chevron.up" : "chevron.down").imageScale(.small) }
-            }
-            .contentShape(Rectangle())
+        return ColumnHeading(title: title, active: active, up: (order == .name) != model.activityReversed) {
+            model.sortActivity(by: order, reversed: active && !model.activityReversed)
         }
-        .buttonStyle(.plain)
-        .help("Trier par cette colonne")
-        .accessibilityLabel("Trier par \(title)")
-        .accessibilityValue(active ? (up ? "ordre croissant" : "ordre décroissant") : "")
     }
 
     private var memory: some View {
@@ -283,14 +335,7 @@ struct ActivityView: View {
 
     private func row(_ process: ProcessRow) -> some View {
         HStack {
-            Group {
-                if let icon = NSRunningApplication(processIdentifier: process.id)?.icon {
-                    Image(nsImage: icon).resizable()
-                } else {
-                    Image(systemName: "gearshape").foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 20, height: 20)
+            ProcessIcon(pid: process.id)
             Text(process.name).lineLimit(1)
             Spacer()
             Text("\(process.cpu.formatted(.number.precision(.fractionLength(1)))) %").frame(width: 90, alignment: .trailing)

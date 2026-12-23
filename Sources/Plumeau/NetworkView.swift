@@ -1,0 +1,290 @@
+import AppKit
+import CoreLocation
+import PlumeauCore
+import PlumeauSystem
+import SwiftUI
+
+/// Détail de l'écran Réseau, relu tant qu'il est affiché.
+@MainActor
+final class NetworkMonitor: ObservableObject {
+    enum Column { case name, received, sent }
+
+    @Published private(set) var apps: [AppTraffic] = []
+    @Published private(set) var loaded = false
+    @Published private(set) var connection = ConnectionInfo()
+    @Published private(set) var wifi: WiFiInfo?
+    @Published private(set) var routerLatency: Latency?
+    @Published private(set) var internetLatency: Latency?
+    @Published private(set) var column = Column.received
+    @Published private(set) var reversed = false
+
+    func watch() async {
+        async let first: Void = watchApps()
+        async let second: Void = watchConnection()
+        _ = await (first, second)
+    }
+
+    private func watchApps() async {
+        var last = await Task.detached { NetworkProbe.traffic() }.value
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(loaded ? 4 : 2))
+            guard !loaded || NSApp.occlusionState.contains(.visible) else { continue }
+            let old = last
+            let (sample, rows) = await Task.detached {
+                let new = NetworkProbe.traffic()
+                return (new, NetworkProbe.apps(from: old, to: new))
+            }.value
+            guard !Task.isCancelled else { return }
+            last = sample
+            apps = rows
+            loaded = true
+        }
+    }
+
+    private func watchConnection() async {
+        while !Task.isCancelled {
+            if connection.interface == nil || NSApp.occlusionState.contains(.visible) {
+                await refreshConnection()
+                let router = connection.router ?? ""
+                async let near = Task.detached { NetworkProbe.latency(to: router) }.value
+                async let far = Task.detached { NetworkProbe.latency(to: NetworkProbe.internetTarget) }.value
+                let answers = await (near, far)
+                guard !Task.isCancelled else { return }
+                (routerLatency, internetLatency) = answers
+            }
+            try? await Task.sleep(for: .seconds(8))
+        }
+    }
+
+    func refreshConnection() async {
+        connection = await Task.detached { NetworkProbe.connection() }.value
+        wifi = await Task.detached { NetworkProbe.wifi() }.value
+    }
+
+    func sort(by new: Column) {
+        reversed = column == new && !reversed
+        column = new
+    }
+
+    var sorted: [AppTraffic] {
+        let rows: [AppTraffic]
+        switch column {
+        case .name: rows = apps.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .received: rows = apps.sorted { ($0.rate.received, $0.rate.sent, $1.id) > ($1.rate.received, $1.rate.sent, $0.id) }
+        case .sent: rows = apps.sorted { ($0.rate.sent, $0.rate.received, $1.id) > ($1.rate.sent, $1.rate.received, $0.id) }
+        }
+        return reversed ? rows.reversed() : rows
+    }
+}
+
+/// macOS réserve le nom du Wi-Fi aux applis qui ont accès à la localisation. Plumeau ne lit jamais la position.
+@MainActor
+final class WiFiNameAccess: NSObject, ObservableObject, CLLocationManagerDelegate {
+    @Published private(set) var status: CLAuthorizationStatus
+    private let manager = CLLocationManager()
+
+    override init() {
+        status = manager.authorizationStatus
+        super.init()
+        manager.delegate = self
+    }
+
+    func ask() {
+        if status == .notDetermined {
+            manager.requestWhenInUseAuthorization()
+        } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let new = manager.authorizationStatus
+        Task { @MainActor in self.status = new }
+    }
+}
+
+struct NetworkView: View {
+    @ObservedObject var gauges: Gauges
+    @StateObject private var monitor = NetworkMonitor()
+    @StateObject private var access = WiFiNameAccess()
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 14) {
+                    rateCard("Réception", "arrow.down", gauges.network.received, gauges.networkHistory.map(\.received), .sauge)
+                    rateCard("Envoi", "arrow.up", gauges.network.sent, gauges.networkHistory.map(\.sent), .plume)
+                }
+                HStack(alignment: .top, spacing: 14) {
+                    connection
+                    if let wifi = monitor.wifi { wireless(wifi) }
+                }
+                apps
+            }
+            .padding(24)
+        }
+        .task { await monitor.watch() }
+        .onChange(of: access.status) { Task { await monitor.refreshConnection() } }
+    }
+
+    // MARK: Débits
+
+    private func rateCard(_ title: String, _ icon: String, _ value: Double, _ history: [Double], _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: icon).font(.headline)
+            Text(formatRate(value)).font(.system(size: 28, weight: .semibold, design: .rounded)).monospacedDigit()
+            Sparkline(values: history, color: color).frame(height: 44)
+            Text("5 dernières minutes, maximum \(formatRate(history.max() ?? 0))").font(.caption).foregroundStyle(.secondary)
+        }
+        .card()
+    }
+
+    // MARK: Connexion
+
+    private var connection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Connexion").font(.headline)
+            line("Réseau", monitor.connection.name + (monitor.connection.interface.map { " (\($0))" } ?? ""))
+            line("Adresse de ce Mac", monitor.connection.address)
+            line("Routeur", monitor.connection.router)
+            line("Serveurs DNS", monitor.connection.dns.isEmpty ? nil : monitor.connection.dns.prefix(3).joined(separator: "\n"))
+            line("Latence du routeur", text(monitor.routerLatency), color(monitor.routerLatency, good: 10, fair: 40))
+            line("Latence d'Internet", text(monitor.internetLatency), color(monitor.internetLatency, good: 50, fair: 120))
+                .help("Mesurée par un ping vers \(NetworkProbe.internetTarget), un serveur public de Cloudflare, tant que cet écran est ouvert.")
+        }
+        .card()
+    }
+
+    private func wireless(_ wifi: WiFiInfo) -> some View {
+        let signal = WiFiDescription.signal(wifi.signal), security = WiFiDescription.security(wifi.security)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Wi-Fi").font(.headline)
+            if let name = wifi.name {
+                line("Nom (SSID)", name)
+            } else {
+                HStack {
+                    Text("Nom (SSID)").foregroundStyle(.secondary)
+                    Spacer()
+                    Button(access.status == .notDetermined ? "Afficher" : "Autoriser…") { access.ask() }.controlSize(.small)
+                }
+                .help("macOS ne donne le nom du Wi-Fi qu'aux applis qui ont accès à la localisation. Plumeau ne lit pas votre position.")
+            }
+            line("Signal", "\(signal.text) (\(wifi.signal) dBm)", color(signal.level))
+            line("Sécurité", security.text, color(security.level))
+            line("Canal", wifi.channel)
+            line("Génération", wifi.generation)
+            line("Vitesse du lien", wifi.linkSpeed > 0 ? "\(Int(wifi.linkSpeed)) Mbit/s" : nil)
+        }
+        .card()
+    }
+
+    private func line(_ title: String, _ value: String?, _ dot: Color? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            if let dot { Circle().fill(dot).frame(width: 8, height: 8).accessibilityHidden(true) }
+            Text(value ?? "Inconnu").multilineTextAlignment(.trailing).textSelection(.enabled).monospacedDigit()
+        }
+    }
+
+    private func text(_ latency: Latency?) -> String {
+        guard let latency else { return "Pas encore mesurée" }
+        guard let time = latency.milliseconds else { return "Pas de réponse" }
+        let average = "\(time.formatted(.number.precision(.fractionLength(time < 10 ? 1 : 0)))) ms"
+        return latency.loss > 0 ? average + ", \(Int((latency.loss * 100).rounded())) % perdus" : average
+    }
+
+    private func color(_ latency: Latency?, good: Double, fair: Double) -> Color? {
+        guard let time = latency?.milliseconds else { return nil }
+        return time <= good ? .sauge : time <= fair ? .ocre : .plume
+    }
+
+    private func color(_ level: WiFiDescription.Level) -> Color? {
+        switch level {
+        case .good: return .sauge
+        case .fair: return .ocre
+        case .poor: return .plume
+        case .unknown: return nil
+        }
+    }
+
+    // MARK: Applis
+
+    private var apps: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Applis qui utilisent le réseau").font(.title3.weight(.semibold))
+            HStack {
+                heading("Processus", .name)
+                Spacer()
+                heading("Réception", .received).frame(width: 90, alignment: .trailing)
+                heading("Envoi", .sent).frame(width: 90, alignment: .trailing)
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            if !monitor.loaded {
+                ProgressView("Lecture des connexions…").frame(maxWidth: .infinity).padding(20)
+            } else if monitor.apps.isEmpty {
+                Text("Aucune appli n'utilise le réseau en ce moment.").foregroundStyle(.secondary)
+            }
+            LazyVStack(spacing: 8) {
+                ForEach(monitor.sorted) { app in
+                    row(app)
+                    Divider()
+                }
+            }
+            Text("« Écoute » : l'appli attend des connexions sur ce port. macOS cache les ports de ses propres services et des autres comptes.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private func heading(_ title: String, _ column: NetworkMonitor.Column) -> some View {
+        ColumnHeading(title: title, active: monitor.column == column, up: (column == .name) != monitor.reversed) { monitor.sort(by: column) }
+    }
+
+    private func row(_ app: AppTraffic) -> some View {
+        HStack {
+            ProcessIcon(pid: app.id)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(app.name).lineLimit(1)
+                if let ports = app.ports { Text(ports.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+            }
+            Spacer()
+            Text(formatRate(app.rate.received)).frame(width: 90, alignment: .trailing)
+            Text(formatRate(app.rate.sent)).frame(width: 90, alignment: .trailing)
+        }
+        .monospacedDigit()
+        .help("Processus \(app.id)")
+    }
+}
+
+struct Sparkline: View {
+    let values: [Double], color: Color
+
+    var body: some View {
+        GeometryReader { proxy in
+            // Au moins 10 ko/s d'échelle : un réseau au repos ne doit pas paraître agité.
+            let top = max(10_000, values.max() ?? 0)
+            let step = proxy.size.width / CGFloat(Gauges.historyLength - 1)
+            let points = values.enumerated().map { index, value in
+                CGPoint(x: proxy.size.width - CGFloat(values.count - 1 - index) * step, y: proxy.size.height * (1 - value / top))
+            }
+            if let first = points.first, let last = points.last {
+                Path { path in
+                    path.move(to: CGPoint(x: first.x, y: proxy.size.height))
+                    path.addLines(points)
+                    path.addLine(to: CGPoint(x: last.x, y: proxy.size.height))
+                }
+                .fill(color.opacity(0.18))
+                Path { $0.addLines(points) }.stroke(color, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    func card() -> some View {
+        padding(18).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
+    }
+}

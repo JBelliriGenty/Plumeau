@@ -4,7 +4,7 @@ import PlumeauSystem
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview, junk, large, duplicates, privacy, apps, updates, map, activity, startup, security, history
+    case overview, junk, large, duplicates, privacy, apps, updates, map, activity, network, startup, security, history
     var id: String { rawValue }
 
     var title: String {
@@ -18,6 +18,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .updates: return "Mises à jour"
         case .map: return "Carte du disque"
         case .activity: return "Activité"
+        case .network: return "Réseau"
         case .startup: return "Optimisation"
         case .security: return "Sécurité"
         case .history: return "Historique"
@@ -35,6 +36,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .updates: return "arrow.down.circle"
         case .map: return "chart.bar.xaxis"
         case .activity: return "waveform.path.ecg"
+        case .network: return "network"
         case .startup: return "bolt"
         case .security: return "lock.shield"
         case .history: return "clock.arrow.circlepath"
@@ -47,7 +49,7 @@ extension Section {
         (nil, [.overview]),
         ("Faire de la place", [.junk, .large, .duplicates, .privacy]),
         ("Applis", [.apps, .updates]),
-        ("Ce Mac", [.map, .activity, .startup, .security]),
+        ("Ce Mac", [.map, .activity, .network, .startup, .security]),
         (nil, [.history]),
     ]
 }
@@ -58,6 +60,11 @@ final class Gauges: ObservableObject {
     @Published private(set) var cpu = 0.0
     @Published private(set) var memory = MemoryState()
     @Published private(set) var disk = DiskState()
+    @Published private(set) var network = NetworkRate()
+    /// Cinq minutes, une valeur toutes les cinq secondes.
+    private(set) var networkHistory: [NetworkRate] = []
+    static let historyLength = 60
+    private var lastCounters: (value: NetworkCounters, date: ContinuousClock.Instant)?
     private var lastTicks: CPUTicks?
     private var count = 0
     private var timer: Timer?
@@ -78,9 +85,19 @@ final class Gauges: ObservableObject {
             lastTicks = ticks
         }
         memory = SystemProbe.memory()
+        refreshNetwork()
         // L'espace libre est long à calculer et change peu : une fois par minute.
         if count % 12 == 0 { disk = SystemProbe.disk() }
         count += 1
+    }
+
+    private func refreshNetwork() {
+        let now = ContinuousClock.now, counters = NetworkProbe.counters()
+        defer { lastCounters = (counters, now) }
+        guard let last = lastCounters else { return }
+        let rate = counters.rate(since: last.value, seconds: NetworkProbe.seconds(from: last.date, to: now)) ?? NetworkRate()
+        networkHistory = (networkHistory + [rate]).suffix(Self.historyLength)
+        network = rate
     }
 
     func refreshDisk() { disk = SystemProbe.disk() }
@@ -202,7 +219,7 @@ final class AppModel: ObservableObject {
         case .security: checks = await Task.detached { SystemProbe.securityChecks() }.value
         case .history: history = journal.entries()
         case .junk: sophosPresent = SophosCleaner.isPresent
-        case .large, .duplicates, .privacy, .updates, .activity: break
+        case .large, .duplicates, .privacy, .updates, .activity, .network: break
         }
     }
 

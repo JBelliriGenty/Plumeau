@@ -8,6 +8,7 @@ plumeau : nettoyage du Mac depuis le terminal
   etat                       disque, mémoire et processus les plus lourds
   processus [memoire|processeur|nom]  processus les plus gourmands, ou tous par nom
   arreter NUMERO [--forcer]  quitter un processus, avec --appliquer
+  reseau                     débits, Wi-Fi, latence, et ports de chaque appli
   nettoyer                   caches, journaux, fichiers de développement
   gros [--min Mo]            gros fichiers (100 Mo par défaut)
   doublons [--min Mo]        fichiers identiques (1 Mo par défaut)
@@ -138,6 +139,37 @@ func run(_ options: CommandOptions) async throws -> Int32 {
                 let cpu = String(format: "%.1f", locale: Locale(identifier: "fr_FR"), row.cpu)
                 print("\(column(formatMemory(row.memory)))  \(column(cpu + " %"))  \(safe(row.name)) (\(row.id))")
             }
+        }
+
+    case .reseau:
+        let start = NetworkProbe.counters(), clock = ContinuousClock.now, sample = NetworkProbe.traffic()
+        let connection = NetworkProbe.connection(), wifi = NetworkProbe.wifi()
+        async let near = Task.detached { NetworkProbe.latency(to: connection.router ?? "") }.value
+        async let far = Task.detached { NetworkProbe.latency(to: NetworkProbe.internetTarget) }.value
+        try await Task.sleep(for: .seconds(2))
+        let rate = NetworkProbe.counters().rate(since: start, seconds: NetworkProbe.seconds(from: clock, to: .now)) ?? NetworkRate()
+        let apps = NetworkProbe.apps(from: sample, to: NetworkProbe.traffic()), (router, internet) = await (near, far)
+        if options.json {
+            struct Output: Encodable {
+                let rate: NetworkRate, connection: ConnectionInfo, wifi: WiFiInfo?
+                let routerLatency: Latency?, internetLatency: Latency?, apps: [AppTraffic]
+            }
+            try printJSON(Output(rate: rate, connection: connection, wifi: wifi, routerLatency: router, internetLatency: internet, apps: apps))
+            break
+        }
+        func milliseconds(_ latency: Latency?) -> String {
+            latency?.milliseconds.map { String(format: "%.1f ms", locale: Locale(identifier: "fr_FR"), $0) } ?? "pas de réponse"
+        }
+        print("Débit      \(formatRate(rate.received)) reçus, \(formatRate(rate.sent)) envoyés")
+        print("Connexion  \(safe(connection.name))\(connection.address.map { ", adresse \($0)" } ?? "")")
+        print("Latence    routeur \(milliseconds(router)), Internet \(milliseconds(internet))")
+        if let wifi {
+            let security = WiFiDescription.security(wifi.security).text, signal = WiFiDescription.signal(wifi.signal).text
+            print("Wi-Fi      \(wifi.name.map(safe) ?? "nom caché par macOS"), signal \(signal) (\(wifi.signal) dBm), sécurité \(security)\(wifi.channel.map { ", canal \($0)" } ?? "")")
+        }
+        print("\n reception       envoi  processus")
+        for app in apps {
+            print("\(column(formatRate(app.rate.received)))  \(column(formatRate(app.rate.sent)))  \(safe(app.name)) (\(app.id))\(app.ports.map { "  " + $0.summary } ?? "")")
         }
 
     case .arreter:

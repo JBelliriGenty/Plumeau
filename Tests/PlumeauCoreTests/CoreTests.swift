@@ -503,6 +503,93 @@ final class CoreTests: XCTestCase {
 
     // MARK: Cache de Sophos
 
+    // MARK: Réseau
+
+    func testNetworkUsageByProcess() {
+        let old = NetworkUsage.parse(",bytes_in,bytes_out,\nSafari.42,1000,500,\nferme.8,900,900,\n")
+        let new = NetworkUsage.parse(",bytes_in,bytes_out,\nSafari.42,3000,900,\nEx, App v1.2.7,0,10,\nferme.8,100,950,\nsans numero,5,5,\n")
+        XCTAssertEqual(new[7], .init(name: "Ex, App v1.2", received: 0, sent: 10))
+        XCTAssertEqual(new.count, 3)
+        let rates = NetworkUsage.rates(from: old, to: new, seconds: 2)
+        XCTAssertEqual(rates[42], .init(received: 1000, sent: 200))
+        XCTAssertEqual(rates[7], .init(received: 0, sent: 5))
+        XCTAssertEqual(rates[8], .init(received: 0, sent: 25))
+        XCTAssertTrue(NetworkUsage.rates(from: old, to: new, seconds: 0).isEmpty)
+        XCTAssertTrue(NetworkUsage.parse("nettop: refusé").isEmpty)
+        XCTAssertTrue(NetworkUsage.isPhysical("en0"))
+        XCTAssertFalse(NetworkUsage.isPhysical("utun4"))
+        XCTAssertFalse(NetworkUsage.isPhysical("lo0"))
+    }
+
+    func testPortsAreGroupedByProcess() {
+        let text = """
+        p42
+        cnode
+        f12
+        PTCP
+        n127.0.0.1:8081
+        TST=LISTEN
+        TQR=0
+        f13
+        PTCP
+        n*:3000
+        TST=LISTEN
+        f14
+        PTCP
+        n[::1]:3000
+        TST=LISTEN
+        f15
+        PTCP
+        n192.168.1.2:50000->1.2.3.4:443
+        TST=ESTABLISHED
+        f16
+        PTCP
+        n[fe80::1]:50001->[2001:db8::1]:443
+        TST=ESTABLISHED
+        f17
+        PTCP
+        n192.168.1.2:50002->1.2.3.4:80
+        TST=CLOSE_WAIT
+        p43
+        cmdns
+        f5
+        PUDP
+        n*:5353
+        f6
+        PUDP
+        n*:*
+        p44
+        cvide
+        f5
+        PUDP
+        n*:*
+        """
+        let ports = PortUse.parse(text)
+        XCTAssertEqual(ports.map(\.pid), [42, 43])
+        XCTAssertEqual(ports[0].summary, "Écoute : 3000, 8081 (ce Mac seulement) · Connexions : 443 (2)")
+        XCTAssertEqual(ports[1].summary, "Écoute : 5353 UDP")
+        XCTAssertTrue(PortUse.parse("").isEmpty)
+    }
+
+    func testLatency() {
+        let answer = "3 packets transmitted, 2 packets received, 33.3% packet loss\nround-trip min/avg/max/stddev = 1.100/2.250/3.000/0.400 ms"
+        XCTAssertEqual(Latency.parse(answer)?.milliseconds, 2.25)
+        XCTAssertEqual(Latency.parse(answer)?.loss ?? 0, 0.333, accuracy: 0.0001)
+        let silence = Latency.parse("3 packets transmitted, 0 packets received, 100.0% packet loss")
+        XCTAssertEqual(silence?.loss, 1)
+        XCTAssertNil(silence?.milliseconds)
+        XCTAssertNil(Latency.parse("ping: cannot resolve"))
+    }
+
+    func testWiFiWords() {
+        XCTAssertEqual(WiFiDescription.signal(-45).text, "Excellent")
+        XCTAssertEqual(WiFiDescription.signal(-80).level, .poor)
+        XCTAssertEqual(WiFiDescription.signal(0).level, .unknown)
+        XCTAssertEqual(WiFiDescription.security(0).level, .poor)
+        XCTAssertEqual(WiFiDescription.security(11).text, "WPA3")
+        XCTAssertEqual(WiFiDescription.security(99).level, .unknown)
+    }
+
     func testProcessesThatMustNotBeStopped() {
         func refused(_ path: String, pid: Int32 = 42, owner: UInt32? = 501) -> Bool {
             ProcessGuard.refusal(pid: pid, owner: owner, path: path, user: 501, own: 7) != nil
